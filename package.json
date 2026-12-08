@@ -1,0 +1,28 @@
+{
+  "name": "x-account-manager",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "db:migrate": "tsx scripts/migrate.ts",
+    "db:seed-sample": "tsx scripts/seed-sample.ts",
+    "collect": "tsx scripts/collect.ts",
+    "test": "tsx --test lib/*.test.ts"
+  },
+  "dependencies": {
+    "next": "^16.5.1",
+    "postgres": "^3.4.10",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2"
+  }
+}

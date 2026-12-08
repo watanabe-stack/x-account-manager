@@ -1,0 +1,34 @@
+'use client';
+import Link from 'next/link';
+import { usePathname } from 'next/navigation';
+
+type A = { handle: string; name: string | null; comp: boolean };
+
+export function Sidebar({ accounts }: { accounts: A[] }) {
+  const path = usePathname();
+  const item = (a: A) => {
+    const href = `/accounts/${a.handle}`;
+    return (
+      <Link key={a.handle} href={href} className={path === href ? 'on' : ''}>
+        <b style={{ fontWeight: 500 }}>{a.name ?? '@' + a.handle}</b>
+        <small>@{a.handle}</small>
+      </Link>
+    );
+  };
+  const own = accounts.filter((a) => !a.comp);
+  const comps = accounts.filter((a) => a.comp);
+  return (
+    <nav className="side" aria-label="アカウント">
+      <Link href="/" className={path === '/' ? 'on' : ''} style={{ fontWeight: 700 }}>
+        全アカウント
+      </Link>
+      <div className="group">管理アカウント({own.length})</div>
+      {own.map(item)}
+      <div className="group">競合・ベンチマーク(観測のみ)</div>
+      {comps.map(item)}
+      <Link href="/settings" className={path === '/settings' ? 'on' : ''} style={{ marginTop: 12, color: 'var(--muted)' }}>
+        アカウントの登録・削除
+      </Link>
+    </nav>
+  );
+}

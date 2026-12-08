@@ -1,0 +1,240 @@
+// 画面で使う集計。インプは「その期間に投稿された投稿の最新インプ」の合計で数える。
+import { sql } from './db';
+
+export type AccountRow = {
+  id: number;
+  handle: string;
+  name: string | null;
+  is_competitor: boolean;
+  profile_image: string | null;
+  imp7: number;
+  imp30: number;
+  imp_prev30: number;
+  posts30: number;
+  eng30: number;
+  followers: number | null;
+};
+
+export async function listAccounts(): Promise<AccountRow[]> {
+  const db = sql();
+  const rows = await db<AccountRow[]>`
+    select a.id, a.handle, a.name, a.is_competitor, a.profile_image,
+      coalesce(sum(m.impressions) filter (where p.created_at > now() - interval '7 days'), 0)::int as imp7,
+      coalesce(sum(m.impressions) filter (where p.created_at > now() - interval '30 days'), 0)::int as imp30,
+      coalesce(sum(m.impressions) filter (where p.created_at <= now() - interval '30 days' and p.created_at > now() - interval '60 days'), 0)::int as imp_prev30,
+      count(p.id) filter (where p.created_at > now() - interval '30 days')::int as posts30,
+      coalesce(sum(m.likes + m.reposts + m.replies) filter (where p.created_at > now() - interval '30 days'), 0)::int as eng30,
+      (select followers from follower_snapshots f where f.account_id = a.id order by day desc limit 1) as followers
+    from accounts a
+    left join posts p on p.account_id = a.id and p.created_at > now() - interval '60 days'
+    left join post_latest m on m.post_id = p.id
+    group by a.id
+    order by a.is_competitor, imp30 desc`;
+  return rows;
+}
+
+export async function getAccount(handle: string) {
+  const db = sql();
+  const [a] = await db<{ id: number; handle: string; name: string | null; is_competitor: boolean }[]>`
+    select id, handle, name, is_competitor from accounts where handle = ${handle.toLowerCase()}`;
+  return a ?? null;
+}
+
+export type PostRow = {
+  id: string;
+  created_at: Date;
+  text: string;
+  kind: string;
+  reply_to: string | null;
+  quote_of: string | null;
+  mentions: string[];
+  media: { type: string; preview: string | null; duration_ms: number | null; views: number | null }[];
+  has_url: boolean;
+  hashtags: string[];
+  char_len: number;
+  tag: string | null;
+  impressions: number;
+  likes: number;
+  reposts: number;
+  replies: number;
+  quotes: number;
+};
+
+export async function listPosts(accountId: number, kind: string | null, days = 30, limit = 200): Promise<PostRow[]> {
+  const db = sql();
+  return db<PostRow[]>`
+    select p.id, p.created_at, p.text, p.kind, p.reply_to, p.quote_of, p.mentions, p.media, p.has_url, p.hashtags,
+      p.char_len, p.tag, coalesce(m.impressions, 0) as impressions, coalesce(m.likes, 0) as likes,
+      coalesce(m.reposts, 0) as reposts, coalesce(m.replies, 0) as replies, coalesce(m.quotes, 0) as quotes
+    from posts p left join post_latest m on m.post_id = p.id
+    where p.account_id = ${accountId} and p.created_at > now() - ${days + ' days'}::interval
+      ${kind ? db`and p.kind = ${kind}` : db``}
+    order by p.created_at desc
+    limit ${limit}`;
+}
+
+export async function setPostTag(postId: string, tag: string | null) {
+  await sql()`update posts set tag = ${tag} where id = ${postId}`;
+}
+
+export type PartnerRow = {
+  handle: string;
+  count: number;
+  replies: number;
+  quotes: number;
+  mentions: number;
+  total: number;
+  followers: number | null;
+};
+
+/** 誰とのやりとりでインプが多かったか: 返信先・引用元・メンション相手ごとに合計 */
+export async function listPartners(accountId: number, days = 30): Promise<PartnerRow[]> {
+  const db = sql();
+  return db<PartnerRow[]>`
+    with p as (
+      select p.id, p.reply_to, p.quote_of, p.mentions, coalesce(m.impressions, 0) as imp
+      from posts p left join post_latest m on m.post_id = p.id
+      where p.account_id = ${accountId} and p.created_at > now() - ${days + ' days'}::interval
+    ), pairs as (
+      select reply_to as handle, 'reply' as how, imp from p where reply_to is not null
+      union all select quote_of, 'quote', imp from p where quote_of is not null
+      union all select unnest(mentions), 'mention', imp from p
+    )
+    select pairs.handle, count(*)::int as count,
+      count(*) filter (where how = 'reply')::int as replies,
+      count(*) filter (where how = 'quote')::int as quotes,
+      count(*) filter (where how = 'mention')::int as mentions,
+      sum(imp)::int as total, u.followers
+    from pairs left join x_users u on u.handle = pairs.handle
+    group by pairs.handle, u.followers
+    order by total desc
+    limit 30`;
+}
+
+export async function followerSeries(accountId: number, days = 90) {
+  return sql()<{ day: string; followers: number }[]>`
+    select to_char(day, 'YYYY-MM-DD') as day, followers from follower_snapshots
+    where account_id = ${accountId} and day > current_date - ${days}::int
+    order by day`;
+}
+
+/** 日別の集計(投稿日ベース、日本時間) */
+export async function dailyStats(accountId: number, from: string, to: string) {
+  return sql()<{ day: string; posts: number; imp: number; eng: number }[]>`
+    select to_char((p.created_at at time zone 'Asia/Tokyo')::date, 'YYYY-MM-DD') as day,
+      count(*)::int as posts, coalesce(sum(m.impressions), 0)::int as imp,
+      coalesce(sum(m.likes + m.reposts + m.replies), 0)::int as eng
+    from posts p left join post_latest m on m.post_id = p.id
+    where p.account_id = ${accountId}
+      and (p.created_at at time zone 'Asia/Tokyo')::date between ${from}::date and ${to}::date
+    group by 1 order by 1`;
+}
+
+/** 投稿後1日目・7日目時点で、最新インプの何割に届いていたか */
+export async function speedStats(accountId: number) {
+  const [r] = await sql()<{ d1: number | null; d7: number | null; n: number }[]>`
+    with s as (
+      select p.id, l.impressions as final,
+        (select impressions from post_metrics x where x.post_id = p.id and x.captured_at <= p.created_at + interval '30 hours' order by captured_at desc limit 1) as d1,
+        (select impressions from post_metrics x where x.post_id = p.id and x.captured_at <= p.created_at + interval '8 days' order by captured_at desc limit 1) as d7
+      from posts p join post_latest l on l.post_id = p.id
+      where p.account_id = ${accountId} and p.created_at < now() - interval '14 days' and l.impressions > 0
+    )
+    select avg(d1::float / final) as d1, avg(d7::float / final) as d7, count(*)::int as n from s`;
+  return r;
+}
+
+export async function listMeasures(accountId: number) {
+  return sql()<{ id: number; day: string; text: string }[]>`
+    select id, to_char(day, 'YYYY-MM-DD') as day, text from measures where account_id = ${accountId} order by day desc, id desc`;
+}
+
+export async function addMeasure(accountId: number, day: string, text: string) {
+  await sql()`insert into measures (account_id, day, text) values (${accountId}, ${day}, ${text})`;
+}
+
+export async function deleteMeasure(id: number) {
+  await sql()`delete from measures where id = ${id}`;
+}
+
+export async function listKeywords(accountId: number) {
+  return sql()<{ id: number; word: string }[]>`select id, word from keywords where account_id = ${accountId} order by id`;
+}
+
+export async function addKeyword(accountId: number, word: string) {
+  await sql()`insert into keywords (account_id, word) values (${accountId}, ${word}) on conflict do nothing`;
+}
+
+export async function deleteKeyword(id: number) {
+  await sql()`delete from keywords where id = ${id}`;
+}
+
+export async function keywordHits(accountId: number, days = 7) {
+  return sql()<{ post_id: string; word: string; author: string; text: string; created_at: Date; impressions: number; sentiment: string }[]>`
+    select h.post_id, k.word, h.author, h.text, h.created_at, h.impressions, h.sentiment
+    from keyword_hits h join keywords k on k.id = h.keyword_id
+    where k.account_id = ${accountId} and h.created_at > now() - ${days + ' days'}::interval
+    order by h.created_at desc`;
+}
+
+export async function addAccount(handle: string, competitor: boolean) {
+  await sql()`insert into accounts (handle, is_competitor) values (${handle.toLowerCase()}, ${competitor}) on conflict (handle) do nothing`;
+}
+
+export async function deleteAccount(id: number) {
+  await sql()`delete from accounts where id = ${id}`;
+}
+
+export async function lastRun() {
+  const [r] = await sql()<{ finished_at: Date | null; post_reads: number; user_reads: number; error: string | null }[]>`
+    select finished_at, post_reads, user_reads, error from collect_runs order by id desc limit 1`;
+  return r ?? null;
+}
+
+export async function monthUsage() {
+  const [r] = await sql()<{ posts: number; users: number }[]>`
+    select coalesce(sum(post_reads), 0)::int as posts, coalesce(sum(user_reads), 0)::int as users
+    from collect_runs where started_at > date_trunc('month', now())`;
+  return { ...r, usd: r.posts * 0.005 + r.users * 0.01 };
+}
+
+export type Alert = { kind: 'surge' | 'drop' | 'negative'; handle: string; name: string; text: string; tab: string };
+
+/** お知らせ: 急伸した投稿、7日インプの大幅減、否定的な口コミの増加 */
+export async function alerts(): Promise<Alert[]> {
+  const db = sql();
+  const surge = await db<{ handle: string; name: string | null; ratio: number }[]>`
+    with avg30 as (
+      select p.account_id, avg(m.impressions) as avg from posts p join post_latest m on m.post_id = p.id
+      where p.created_at > now() - interval '30 days' group by p.account_id
+    )
+    select a.handle, a.name, max(m.impressions / nullif(v.avg, 0)) as ratio
+    from posts p join post_latest m on m.post_id = p.id join avg30 v on v.account_id = p.account_id join accounts a on a.id = p.account_id
+    where p.created_at > now() - interval '2 days'
+    group by a.handle, a.name having max(m.impressions / nullif(v.avg, 0)) >= 3`;
+  const drop = await db<{ handle: string; name: string | null; change: number }[]>`
+    select a.handle, a.name,
+      (sum(m.impressions) filter (where p.created_at > now() - interval '7 days'))::float
+        / nullif(sum(m.impressions) filter (where p.created_at <= now() - interval '7 days'), 0) - 1 as change
+    from accounts a join posts p on p.account_id = a.id and p.created_at > now() - interval '14 days'
+    join post_latest m on m.post_id = p.id
+    where not a.is_competitor
+    group by a.handle, a.name
+    having (sum(m.impressions) filter (where p.created_at > now() - interval '7 days'))::float
+        / nullif(sum(m.impressions) filter (where p.created_at <= now() - interval '7 days'), 0) - 1 < -0.3`;
+  const neg = await db<{ handle: string; name: string | null; recent: number; before: number }[]>`
+    select a.handle, a.name,
+      count(*) filter (where h.created_at > now() - interval '1 day')::int as recent,
+      count(*) filter (where h.created_at <= now() - interval '1 day')::int as before
+    from keyword_hits h join keywords k on k.id = h.keyword_id join accounts a on a.id = k.account_id
+    where h.sentiment = 'negative' and h.created_at > now() - interval '7 days'
+    group by a.handle, a.name`;
+  const label = (r: { name: string | null; handle: string }) => r.name ?? '@' + r.handle;
+  return [
+    ...surge.map((r) => ({ kind: 'surge' as const, handle: r.handle, name: label(r), text: `投稿が通常の${r.ratio.toFixed(1)}倍のインプ`, tab: 'posts' })),
+    ...drop.map((r) => ({ kind: 'drop' as const, handle: r.handle, name: label(r), text: `7日インプが前週比 ${Math.round(r.change * 100)}%`, tab: 'analysis' })),
+    ...neg
+      .filter((r) => r.recent >= 3 && r.recent > (r.before / 6) * 2)
+      .map((r) => ({ kind: 'negative' as const, handle: r.handle, name: label(r), text: `否定的な口コミが24時間で${r.recent}件`, tab: 'kw' })),
+  ];
+}

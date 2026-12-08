@@ -1,0 +1,60 @@
+import { listAccounts, monthUsage } from '@/lib/queries';
+import { addAccountAction, deleteAccountAction } from '../actions';
+
+export const dynamic = 'force-dynamic';
+
+export default async function Settings() {
+  const [accounts, use] = await Promise.all([listAccounts(), monthUsage()]);
+  return (
+    <>
+      <div className="title"><h2>アカウントの登録・削除</h2></div>
+      <section className="card">
+        <div className="ct">アカウントを登録</div>
+        <div className="cs">公開アカウントの@名かURLを入れてください。翌朝の収集から記録が始まります(初回は過去30日分の投稿を取得)</div>
+        <form action={addAccountAction} className="form pad">
+          <label style={{ flex: '1 1 220px' }}>
+            @名またはURL
+            <input className="input" name="handle" placeholder="@example" required />
+          </label>
+          <label>
+            種類
+            <select className="input" name="competitor" defaultValue="0">
+              <option value="0">管理アカウント</option>
+              <option value="1">競合・ベンチマーク</option>
+            </select>
+          </label>
+          <button className="btn">登録</button>
+        </form>
+      </section>
+      <section className="card">
+        <div className="ct">登録済み({accounts.length})</div>
+        <div className="cs">削除すると、そのアカウントの記録もすべて消えます</div>
+        <table>
+          <tbody>
+            {accounts.map((a) => (
+              <tr key={a.id}>
+                <td>{a.name ?? '-'} <span className="sub">@{a.handle}</span></td>
+                <td>{a.is_competitor ? '競合・ベンチマーク' : '管理アカウント'}</td>
+                <td className="n">
+                  <form action={deleteAccountAction}>
+                    <input type="hidden" name="id" value={a.id} />
+                    <button className="btn ghost">削除</button>
+                  </form>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </section>
+      <section className="card">
+        <div className="ct">今月のAPI利用(概算)</div>
+        <div className="cs">X Developer Console の請求額が正確な値です。ここは収集の記録からの目安です</div>
+        <div className="stats">
+          <div className="stat"><div className="l">投稿の取得</div><div className="v">{use.posts.toLocaleString('ja-JP')} 件</div></div>
+          <div className="stat"><div className="l">ユーザーの取得</div><div className="v">{use.users.toLocaleString('ja-JP')} 件</div></div>
+          <div className="stat"><div className="l">概算</div><div className="v">${use.usd.toFixed(2)}</div></div>
+        </div>
+      </section>
+    </>
+  );
+}

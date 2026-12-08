@@ -1,0 +1,465 @@
+import Link from 'next/link';
+import { notFound } from 'next/navigation';
+import * as q from '@/lib/queries';
+import { fmt, jst, jstDayOffset, KIND_LABEL, pct, signedPct, TAGS } from '@/lib/format';
+import { BarCell, DailyBars, FollowerChart, Heatmap } from '../../components/charts';
+import { PrintButton } from '../../components/print-button';
+import { TagSelect } from '../../components/tag-select';
+import {
+  addKeywordAction, addMeasureAction, deleteKeywordAction, deleteMeasureAction,
+} from '../../actions';
+
+export const dynamic = 'force-dynamic';
+
+type SP = Record<string, string | undefined>;
+
+const OWN_TABS = [['posts', '投稿一覧'], ['partners', 'やりとり相手'], ['analysis', '分析'], ['kw', 'キーワード・口コミ'], ['test', '検証(前後比較)'], ['report', 'レポート']];
+const COMP_TABS = OWN_TABS.slice(0, 3);
+
+export default async function AccountPage({ params, searchParams }: { params: Promise<{ handle: string }>; searchParams: Promise<SP> }) {
+  const { handle } = await params;
+  const sp = await searchParams;
+  const a = await q.getAccount(handle);
+  if (!a) notFound();
+  const tabs = a.is_competitor ? COMP_TABS : OWN_TABS;
+  const tab = tabs.some((t) => t[0] === sp.tab) ? sp.tab! : 'posts';
+  const all = await q.listAccounts();
+  const me = all.find((x) => x.id === a.id)!;
+  const own = all.filter((x) => !x.is_competitor && x.imp30 > 0);
+  const ownAvgImp = own.length ? own.reduce((s, x) => s + x.imp30, 0) / own.length : 0;
+  const ownAvgFol = own.length ? own.reduce((s, x) => s + (x.followers ?? 0), 0) / own.length : 0;
+  const delta = me.imp_prev30 ? me.imp30 / me.imp_prev30 - 1 : null;
+
+  const kpis = [
+    { l: 'インプレッション(30日)', v: fmt(me.imp30), n: a.is_competitor && ownAvgImp ? `管理アカウント平均の ${(me.imp30 / ownAvgImp).toFixed(1)}倍` : `前の30日比 ${signedPct(delta)}`, c: a.is_competitor || delta == null ? '' : delta >= 0 ? 'good' : 'bad' },
+    { l: 'インプレッション(7日)', v: fmt(me.imp7), n: '直近1週間', c: '' },
+    { l: 'エンゲージメント率', v: me.imp30 ? pct(me.eng30 / me.imp30) : '-', n: '(いいね+リポスト+返信)÷インプ', c: '' },
+    { l: '投稿数(30日)', v: String(me.posts30), n: me.posts30 ? `平均 ${fmt(me.imp30 / me.posts30)} インプ/投稿` : '', c: '' },
+    { l: 'フォロワー', v: fmt(me.followers), n: a.is_competitor && ownAvgFol ? `管理アカウント平均の ${((me.followers ?? 0) / ownAvgFol).toFixed(1)}倍` : '公開情報', c: '' },
+  ];
+
+  return (
+    <>
+      <div className="title">
+        <h2>{a.name ?? '@' + a.handle}</h2>
+        <span>@{a.handle}{a.is_competitor ? ' ・ 競合(観測のみ)' : ''}</span>
+        <a href={`https://x.com/${a.handle}`} target="_blank" rel="noreferrer" style={{ fontSize: 13 }}>Xで開く</a>
+      </div>
+      <div className="kpis">
+        {kpis.map((k) => (
+          <div className="kpi" key={k.l}>
+            <div className="l">{k.l}</div>
+            <div className="v">{k.v}</div>
+            <div className={`n ${k.c}`}>{k.n}</div>
+          </div>
+        ))}
+      </div>
+      <nav className="tabs" aria-label="表示の切り替え">
+        {tabs.map(([k, label]) => (
+          <Link key={k} href={`/accounts/${a.handle}?tab=${k}`} className={tab === k ? 'on' : ''}>{label}</Link>
+        ))}
+      </nav>
+      {tab === 'posts' && <PostsTab id={a.id} handle={a.handle} kind={sp.kind ?? null} editable={!a.is_competitor} />}
+      {tab === 'partners' && <PartnersTab id={a.id} />}
+      {tab === 'analysis' && <AnalysisTab id={a.id} />}
+      {tab === 'kw' && <KeywordTab id={a.id} handle={a.handle} />}
+      {tab === 'test' && <TestTab id={a.id} handle={a.handle} pivot={sp.pivot} span={Number(sp.span) || 14} />}
+      {tab === 'report' && <ReportTab id={a.id} name={a.name ?? '@' + a.handle} me={me} />}
+    </>
+  );
+}
+
+function MediaThumb({ media }: { media: q.PostRow['media'] }) {
+  if (!media.length) return null;
+  const m = media[0];
+  const badge = m.type === 'photo' ? (media.length > 1 ? `${media.length}枚` : '画像') : m.type === 'animated_gif' ? 'GIF'
+    : `${Math.floor((m.duration_ms ?? 0) / 60000)}:${String(Math.round(((m.duration_ms ?? 0) % 60000) / 1000)).padStart(2, '0')}`;
+  return (
+    <div className="thumb" role="img" aria-label={badge} style={m.preview ? { backgroundImage: `url(${m.preview})` } : undefined}>
+      <span>{badge}</span>
+    </div>
+  );
+}
+
+async function PostsTab({ id, handle, kind, editable }: { id: number; handle: string; kind: string | null; editable: boolean }) {
+  const posts = await q.listPosts(id, kind && KIND_LABEL[kind] ? kind : null);
+  const filters = [[null, 'すべて'], ['post', '通常'], ['reply', '返信'], ['quote', '引用'], ['mention', 'メンション']] as const;
+  return (
+    <section className="card">
+      <div className="pills" style={{ padding: '12px 16px' }}>
+        {filters.map(([k, l]) => (
+          <Link key={l} className={`pill ${kind === k || (!kind && !k) ? 'on' : ''}`} href={`/accounts/${handle}?tab=posts${k ? '&kind=' + k : ''}`}>{l}</Link>
+        ))}
+      </div>
+      {posts.length === 0 ? <div className="empty">直近30日の投稿はまだありません。</div> : (
+        <div className="scroll">
+          <table>
+            <thead><tr><th>日時</th><th>種類</th><th>投稿内容</th><th>タグ</th><th className="n">インプ</th><th className="n">エンゲージ率</th><th className="n">いいね</th><th className="n">リポスト</th><th className="n">返信</th></tr></thead>
+            <tbody>
+              {posts.map((p) => {
+                const who = p.reply_to ? `返信先 @${p.reply_to}` : p.quote_of ? `引用元 @${p.quote_of}` : p.mentions.length ? `メンション ${p.mentions.map((m) => '@' + m).join(' ')}` : '';
+                const video = p.media.find((m) => m.type === 'video');
+                return (
+                  <tr key={p.id}>
+                    <td className="nowrap sub" style={{ fontSize: 13 }}>{jst(p.created_at)}</td>
+                    <td><span className={`chip ${p.kind}`}>{KIND_LABEL[p.kind]}</span></td>
+                    <td>
+                      <div className="postcell">
+                        <MediaThumb media={p.media} />
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          <a href={`https://x.com/${handle}/status/${p.id}`} target="_blank" rel="noreferrer" style={{ color: 'inherit' }}>{p.text}</a>
+                          {who && <div className="sub">{who}</div>}
+                          {video?.views != null && <div className="sub" style={{ color: 'var(--accent-ink)' }}>動画 再生 {fmt(video.views)}</div>}
+                        </div>
+                      </div>
+                    </td>
+                    <td>
+                      {editable ? (
+                        <TagSelect id={p.id} handle={handle} tag={p.tag} />
+                      ) : <span className="sub">{p.tag ?? ''}</span>}
+                    </td>
+                    <td className="n" style={{ fontWeight: 700 }}>{fmt(p.impressions)}</td>
+                    <td className="n">{p.impressions ? pct((p.likes + p.reposts + p.replies) / p.impressions) : '-'}</td>
+                    <td className="n">{fmt(p.likes)}</td>
+                    <td className="n">{fmt(p.reposts)}</td>
+                    <td className="n">{fmt(p.replies)}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  );
+}
+
+async function PartnersTab({ id }: { id: number }) {
+  const rows = await q.listPartners(id);
+  const max = rows[0]?.total ?? 1;
+  return (
+    <section className="card">
+      <div className="ct">誰とのやりとりでインプが多かったか(直近30日)</div>
+      <div className="cs">返信・引用・メンション投稿を相手ごとに合計。相手のフォロワー数も並べ、付き合うべき相手を探す</div>
+      {rows.length === 0 ? <div className="empty">直近30日に返信・引用・メンションした投稿がありません。</div> : (
+        <div className="scroll">
+          <table>
+            <thead><tr><th>順位</th><th>相手</th><th>内訳</th><th className="n">回数</th><th>合計インプ</th><th className="n">平均インプ/回</th><th className="n">相手のフォロワー</th></tr></thead>
+            <tbody>
+              {rows.map((r, i) => (
+                <tr key={r.handle}>
+                  <td className="sub" style={{ fontSize: 13 }}>{i + 1}</td>
+                  <td className="nowrap"><a href={`https://x.com/${r.handle}`} target="_blank" rel="noreferrer">@{r.handle}</a></td>
+                  <td className="nowrap sub">返信{r.replies} ・ 引用{r.quotes} ・ メンション{r.mentions}</td>
+                  <td className="n">{r.count}</td>
+                  <td><BarCell value={r.total} max={max} top={i === 0} /></td>
+                  <td className="n">{fmt(r.total / r.count)}</td>
+                  <td className="n">{fmt(r.followers)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  );
+}
+
+type Group = { label: string; n: number; avg: number; er: number };
+function groupRows(posts: q.PostRow[], groups: [string, (p: q.PostRow) => boolean][]): Group[] {
+  return groups.map(([label, f]) => {
+    const xs = posts.filter(f);
+    const imp = xs.reduce((s, p) => s + p.impressions, 0);
+    const eng = xs.reduce((s, p) => s + p.likes + p.reposts + p.replies, 0);
+    return { label, n: xs.length, avg: xs.length ? imp / xs.length : 0, er: imp ? eng / imp : 0 };
+  });
+}
+function GroupTable({ rows }: { rows: Group[] }) {
+  const max = Math.max(1, ...rows.map((r) => r.avg));
+  return (
+    <table>
+      <thead><tr><th>区分</th><th className="n">投稿数</th><th>平均インプ</th><th className="n">エンゲージ率</th></tr></thead>
+      <tbody>
+        {rows.map((r) => (
+          <tr key={r.label}>
+            <td className="nowrap">{r.label}</td>
+            <td className="n">{r.n}</td>
+            <td>{r.n ? <BarCell value={r.avg} max={max} top={r.avg === max} /> : <span className="sub">投稿なし</span>}</td>
+            <td className="n">{r.n ? pct(r.er) : '-'}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+async function AnalysisTab({ id }: { id: number }) {
+  const [posts, fol, measures, speed] = await Promise.all([q.listPosts(id, null, 90, 2000), q.followerSeries(id, 90), q.listMeasures(id), q.speedStats(id)]);
+  // 曜日(月=0)×3時間ごと
+  const buckets = new Map<string, { sum: number; n: number }>();
+  for (const p of posts) {
+    const t = new Date(new Date(p.created_at).getTime() + 9 * 3600_000);
+    const key = `${(t.getUTCDay() + 6) % 7}-${Math.floor(t.getUTCHours() / 3)}`;
+    const b = buckets.get(key) ?? { sum: 0, n: 0 };
+    b.sum += p.impressions; b.n++;
+    buckets.set(key, b);
+  }
+  const cells = [...buckets].map(([k, b]) => ({ dow: Number(k.split('-')[0]), slot: Number(k.split('-')[1]), avg: b.sum / b.n, n: b.n }));
+  const best = cells.filter((c) => c.n >= 2).sort((x, y) => y.avg - x.avg)[0];
+  const days = ['月', '火', '水', '木', '金', '土', '日'];
+  const elements = groupRows(posts, [
+    ['画像あり', (p) => p.media.some((m) => m.type === 'photo')],
+    ['動画・GIFあり', (p) => p.media.some((m) => m.type !== 'photo')],
+    ['メディアなし', (p) => p.media.length === 0],
+    ['URLあり', (p) => p.has_url],
+    ['ハッシュタグあり', (p) => p.hashtags.length > 0],
+    ['50字以下', (p) => p.char_len <= 50],
+    ['51〜100字', (p) => p.char_len > 50 && p.char_len <= 100],
+    ['101字以上', (p) => p.char_len > 100],
+  ]);
+  const tags = groupRows(posts, [...TAGS.map((t) => [t, (p: q.PostRow) => p.tag === t] as [string, (p: q.PostRow) => boolean]), ['タグなし', (p) => !p.tag]]);
+  const last = fol.at(-1)?.followers, first30 = fol.find((f) => f.day >= jstDayOffset(-30))?.followers;
+  return (
+    <div className="grid2">
+      <section className="card" style={{ gridColumn: '1 / -1' }}>
+        <div className="ct">フォロワー推移</div>
+        <div className="cs">点線は施策ログの日付。下の緑の棒は日ごとの増加数{last != null && first30 != null ? ` ・ 30日の増減 ${last - first30 >= 0 ? '+' : ''}${fmt(last - first30)}` : ''}</div>
+        <div className="pad"><FollowerChart series={fol} marks={measures} /></div>
+      </section>
+      <section className="card">
+        <div className="ct">曜日×時間帯の平均インプ(90日)</div>
+        <div className="cs">濃いほど伸びやすい時間帯{best ? `。最も高いのは ${days[best.dow]}曜 ${best.slot * 3}〜${best.slot * 3 + 3}時` : ''}</div>
+        <Heatmap cells={cells} />
+      </section>
+      <section className="card">
+        <div className="ct">初速</div>
+        <div className="cs">最終インプのうち、投稿後に何割が届いていたか(投稿から14日以上たった{speed?.n ?? 0}件の平均)</div>
+        <div className="stats">
+          <div className="stat"><div className="l">1日後</div><div className="v">{pct(speed?.d1, 0)}</div></div>
+          <div className="stat"><div className="l">7日後</div><div className="v">{pct(speed?.d7, 0)}</div></div>
+        </div>
+        <div className="cs">1時間後の値は、1時間ごとの収集を有効にすると表示できます</div>
+      </section>
+      <section className="card">
+        <div className="ct">投稿の要素別(90日)</div>
+        <div className="cs">どんな投稿が伸びるか。棒は平均インプ</div>
+        <GroupTable rows={elements} />
+      </section>
+      <section className="card">
+        <div className="ct">タグ別の比較(90日)</div>
+        <div className="cs">投稿一覧で付けたタグごとの成績</div>
+        <GroupTable rows={tags} />
+      </section>
+    </div>
+  );
+}
+
+async function KeywordTab({ id, handle }: { id: number; handle: string }) {
+  const [kws, hits] = await Promise.all([q.listKeywords(id), q.keywordHits(id, 7)]);
+  const total = hits.length || 1;
+  const count = (s: string) => hits.filter((h) => h.sentiment === s).length;
+  const days = Array.from({ length: 7 }, (_, i) => jstDayOffset(i - 6));
+  const byDay = days.map((d) => {
+    const xs = hits.filter((h) => new Date(new Date(h.created_at).getTime() + 9 * 3600_000).toISOString().slice(0, 10) === d);
+    return { d, pos: xs.filter((h) => h.sentiment === 'positive').length, neu: xs.filter((h) => h.sentiment === 'neutral').length, neg: xs.filter((h) => h.sentiment === 'negative').length };
+  });
+  const max = Math.max(1, ...byDay.map((d) => d.pos + d.neu + d.neg));
+  const SENT: Record<string, string> = { positive: '好意的', neutral: '中立', negative: '否定的' };
+  return (
+    <section className="card">
+      <div className="ct">キーワード・口コミ監視(直近7日)</div>
+      <div className="cs">登録したキーワードを含む投稿を毎日集め、好意的・中立・否定的を判定します(簡易判定)</div>
+      <div className="pad" style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', paddingBottom: 12 }}>
+        {kws.map((k) => (
+          <form key={k.id} action={deleteKeywordAction} style={{ display: 'inline-flex', alignItems: 'center', gap: 2, background: 'var(--accent-bg)', color: 'var(--accent-ink)', borderRadius: 999, padding: '2px 4px 2px 12px', fontSize: 13 }}>
+            {k.word}
+            <input type="hidden" name="id" value={k.id} />
+            <input type="hidden" name="handle" value={handle} />
+            <button aria-label={`${k.word} を削除`} style={{ border: 0, background: 'transparent', color: 'inherit', cursor: 'pointer', minWidth: 32, minHeight: 32, fontSize: 16 }}>×</button>
+          </form>
+        ))}
+        <form action={addKeywordAction} className="form">
+          <input type="hidden" name="handle" value={handle} />
+          <input className="input" name="word" placeholder="例:店名、商品名" aria-label="キーワードを追加" style={{ width: 180 }} />
+          <button className="btn">追加</button>
+        </form>
+      </div>
+      <div className="stats">
+        <div className="stat"><div className="l">言及された投稿</div><div className="v">{hits.length}件</div></div>
+        <div className="stat"><div className="l">好意的</div><div className="v" style={{ color: 'var(--accent-ink)' }}>{pct(count('positive') / total, 0)}</div></div>
+        <div className="stat"><div className="l">否定的</div><div className="v bad">{pct(count('negative') / total, 0)}</div></div>
+        <div className="stat"><div className="l">言及投稿の合計インプ</div><div className="v">{fmt(hits.reduce((s, h) => s + h.impressions, 0))}</div></div>
+      </div>
+      <div className="pad">
+        <div style={{ display: 'flex', alignItems: 'flex-end', gap: 10, height: 120, borderBottom: '1px solid #c9ced6' }}>
+          {byDay.map((d) => (
+            <div key={d.d} title={`${d.d.slice(5)} 好意的${d.pos} 中立${d.neu} 否定的${d.neg}`} style={{ flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'flex-end', height: '100%' }}>
+              <div style={{ height: `${(d.neg / max) * 100}%`, background: '#d9480f', borderRadius: '2px 2px 0 0' }} />
+              <div style={{ height: `${(d.neu / max) * 100}%`, background: '#c9ced6' }} />
+              <div style={{ height: `${(d.pos / max) * 100}%`, background: '#2457d6' }} />
+            </div>
+          ))}
+        </div>
+        <div style={{ display: 'flex', gap: 10, fontSize: 11.5, color: 'var(--muted)', marginTop: 4 }}>
+          {byDay.map((d) => <span key={d.d} style={{ flex: 1, textAlign: 'center' }}>{d.d.slice(5).replace('-', '/')}</span>)}
+        </div>
+        <div style={{ display: 'flex', gap: 16, fontSize: 12, color: 'var(--muted)', margin: '8px 0 12px' }}>
+          <span><span style={{ display: 'inline-block', width: 10, height: 10, background: '#2457d6', borderRadius: 2 }} /> 好意的</span>
+          <span><span style={{ display: 'inline-block', width: 10, height: 10, background: '#c9ced6', borderRadius: 2 }} /> 中立</span>
+          <span><span style={{ display: 'inline-block', width: 10, height: 10, background: '#d9480f', borderRadius: 2 }} /> 否定的</span>
+        </div>
+      </div>
+      {hits.length === 0 ? <div className="empty">キーワードを登録すると、翌朝の収集から集まり始めます。</div> : (
+        <div className="scroll">
+          <table>
+            <thead><tr><th>日時</th><th>判定</th><th>投稿者</th><th>投稿内容</th><th>キーワード</th><th className="n">インプ</th></tr></thead>
+            <tbody>
+              {hits.slice(0, 50).map((h) => (
+                <tr key={h.post_id + h.word}>
+                  <td className="nowrap sub" style={{ fontSize: 13 }}>{jst(h.created_at)}</td>
+                  <td><span className={`chip ${h.sentiment}`}>{SENT[h.sentiment]}</span></td>
+                  <td className="nowrap">@{h.author}</td>
+                  <td style={{ minWidth: 240 }}><a href={`https://x.com/${h.author}/status/${h.post_id}`} target="_blank" rel="noreferrer" style={{ color: 'inherit' }}>{h.text}</a></td>
+                  <td className="nowrap sub">{h.word}</td>
+                  <td className="n">{fmt(h.impressions)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <div className="cs" style={{ paddingTop: 10 }}>Xの検索は直近7日分のみのため、毎日取得して蓄積します。取得1件あたり約0.8円(推定)。1キーワード1日の上限件数は設定で変えられます</div>
+    </section>
+  );
+}
+
+async function TestTab({ id, handle, pivot: pivotIn, span: spanIn }: { id: number; handle: string; pivot?: string; span: number }) {
+  const span = [7, 14, 30].includes(spanIn) ? spanIn : 14;
+  const measures = await q.listMeasures(id);
+  const pivot = pivotIn && /^\d{4}-\d{2}-\d{2}$/.test(pivotIn) ? pivotIn : measures[0]?.day ?? jstDayOffset(-14);
+  const addDays = (d: string, n: number) => new Date(Date.parse(d) + n * 86_400_000).toISOString().slice(0, 10);
+  const from = addDays(pivot, -span), to = addDays(pivot, span - 1);
+  const chartFrom = jstDayOffset(-89), today = jstDayOffset(0);
+  const daily = await q.dailyStats(id, chartFrom < from ? chartFrom : from, today);
+  const map = new Map(daily.map((d) => [d.day, d]));
+  const allDays: { day: string; imp: number }[] = [];
+  for (let d = chartFrom; d <= today; d = addDays(d, 1)) allDays.push({ day: d, imp: map.get(d)?.imp ?? 0 });
+  const period = (a: string, b: string) => {
+    const xs = daily.filter((d) => d.day >= a && d.day <= b);
+    const n = Math.max(1, Math.min(span, (Date.parse(b < today ? b : today) - Date.parse(a)) / 86_400_000 + 1));
+    const imp = xs.reduce((s, d) => s + d.imp, 0), eng = xs.reduce((s, d) => s + d.eng, 0), posts = xs.reduce((s, d) => s + d.posts, 0);
+    return { perDay: imp / n, er: imp ? eng / imp : 0, postsPerDay: posts / n, perPost: posts ? imp / posts : 0 };
+  };
+  const B = period(from, addDays(pivot, -1)), A = period(pivot, to);
+  const rows: [string, number, number, (n: number) => string][] = [
+    ['1日あたりインプ', B.perDay, A.perDay, fmt], ['エンゲージメント率', B.er, A.er, (n) => pct(n)],
+    ['1日あたり投稿数', B.postsPerDay, A.postsPerDay, (n) => n.toFixed(1)], ['1投稿あたりインプ', B.perPost, A.perPost, fmt],
+  ];
+  const partial = to > today;
+  return (
+    <>
+      <section className="card">
+        <div className="ct">施策の前後比較</div>
+        <div className="cs">基準日の前後で同じ日数を比べます。インプは投稿日ベース{partial ? '。基準日以降はまだ期間の途中です' : ''}</div>
+        <form className="form pad" style={{ paddingBottom: 12 }}>
+          <input type="hidden" name="tab" value="test" />
+          <label>基準日<input className="input" type="date" name="pivot" defaultValue={pivot} max={today} /></label>
+          <label>比較する日数
+            <select className="input" name="span" defaultValue={String(span)}>
+              {[7, 14, 30].map((n) => <option key={n} value={n}>{n}日</option>)}
+            </select>
+          </label>
+          <button className="btn">比較する</button>
+        </form>
+        <div className="stats">
+          {rows.map(([l, b, a, f]) => {
+            const d = b ? a / b - 1 : null;
+            return (
+              <div className="stat" key={l}>
+                <div className="l">{l}</div>
+                <div style={{ fontSize: 13, fontVariantNumeric: 'tabular-nums' }}>{f(b)} → <b style={{ fontSize: 17 }}>{f(a)}</b></div>
+                <div className={d == null ? '' : d >= 0 ? 'good' : 'bad'} style={{ fontSize: 12, fontWeight: 700 }}>{signedPct(d)}</div>
+              </div>
+            );
+          })}
+        </div>
+        <DailyBars days={allDays} from={from} pivot={pivot} to={to} />
+      </section>
+      <section className="card">
+        <div className="ct">施策ログ</div>
+        <div className="cs">提案や変更を記録。「この日で比較」で上の基準日に設定。分析タブのフォロワー推移にも点線で出ます</div>
+        <form action={addMeasureAction} className="form pad" style={{ paddingBottom: 10 }}>
+          <input type="hidden" name="handle" value={handle} />
+          <label>日付<input className="input" type="date" name="day" defaultValue={today} required /></label>
+          <label style={{ flex: '1 1 240px' }}>内容<input className="input" name="text" placeholder="例:投稿を19時台に変更" required /></label>
+          <button className="btn">記録する</button>
+        </form>
+        <table>
+          <tbody>
+            {measures.map((m) => (
+              <tr key={m.id}>
+                <td className="nowrap sub" style={{ fontSize: 13, width: 100 }}>{m.day.replace(/-/g, '/')}</td>
+                <td>{m.text}</td>
+                <td className="n" style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
+                  <Link className="btn ghost" style={{ display: 'inline-flex', alignItems: 'center' }} href={`/accounts/${handle}?tab=test&pivot=${m.day}&span=${span}`}>この日で比較</Link>
+                  <form action={deleteMeasureAction}>
+                    <input type="hidden" name="id" value={m.id} />
+                    <input type="hidden" name="handle" value={handle} />
+                    <button className="btn ghost">削除</button>
+                  </form>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </section>
+    </>
+  );
+}
+
+async function ReportTab({ id, name, me }: { id: number; name: string; me: q.AccountRow }) {
+  const [posts, partners, fol, measures] = await Promise.all([q.listPosts(id, null, 30, 2000), q.listPartners(id), q.followerSeries(id, 31), q.listMeasures(id)]);
+  const top = [...posts].sort((x, y) => y.impressions - x.impressions).slice(0, 3);
+  const delta = me.imp_prev30 ? me.imp30 / me.imp_prev30 - 1 : null;
+  const folGain = fol.length > 1 ? fol.at(-1)!.followers - fol[0].followers : null;
+  const recent = measures.filter((m) => m.day >= jstDayOffset(-30));
+  const lines = [
+    `直近30日のインプレッションは ${fmt(me.imp30)}${delta != null ? `(前の30日比 ${signedPct(delta)})` : ''}、投稿は ${me.posts30} 件でした。`,
+    folGain != null ? `フォロワーは30日で ${folGain >= 0 ? '+' : ''}${fmt(folGain)} 人です。` : '',
+    partners[0] ? `やりとりでは @${partners[0].handle} との返信・引用・メンションが最も多くのインプ(${fmt(partners[0].total)})を生みました。` : '',
+    recent.length ? `この期間の施策: ${recent.map((m) => `${m.day.slice(5).replace('-', '/')} ${m.text}`).join('、')}。` : '',
+  ].filter(Boolean);
+  return (
+    <section className="card" id="report">
+      <div className="pad" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 12, paddingTop: 12 }}>
+        <div style={{ fontSize: 16, fontWeight: 700 }}>{name} 運用レポート(直近30日)</div>
+        <PrintButton />
+      </div>
+      <div className="pad" style={{ display: 'flex', flexDirection: 'column', gap: 14, paddingTop: 12 }}>
+        <label style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 12, color: 'var(--muted)' }}>
+          要点(数値から自動で作成。書き換えてから印刷できます)
+          <textarea rows={5} defaultValue={lines.join('\n')} className="input" style={{ fontSize: 14, lineHeight: 1.7, resize: 'vertical' }} />
+        </label>
+        <div className="grid2">
+          <div>
+            <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 6 }}>インプ上位の投稿</div>
+            {top.map((p) => (
+              <div key={p.id} style={{ display: 'flex', gap: 10, fontSize: 13, padding: '6px 0', borderBottom: '1px solid var(--line2)' }}>
+                <span style={{ flex: 1, minWidth: 0 }}>{p.text}</span><b>{fmt(p.impressions)}</b>
+              </div>
+            ))}
+          </div>
+          <div>
+            <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 6 }}>インプが多かったやりとり相手</div>
+            {partners.slice(0, 3).map((r) => (
+              <div key={r.handle} style={{ display: 'flex', gap: 10, fontSize: 13, padding: '6px 0', borderBottom: '1px solid var(--line2)' }}>
+                <span style={{ flex: 1 }}>@{r.handle}</span><b>{fmt(r.total)}</b>
+              </div>
+            ))}
+          </div>
+        </div>
+        <div className="sub">ロゴ入りレポートのメール自動配信は次の段階で追加します</div>
+      </div>
+    </section>
+  );
+}
