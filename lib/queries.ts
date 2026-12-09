@@ -210,7 +210,7 @@ export async function alerts(): Promise<Alert[]> {
       select p.account_id, avg(m.impressions) as avg from posts p join post_latest m on m.post_id = p.id
       where p.created_at > now() - interval '30 days' group by p.account_id
     )
-    select a.handle, a.name, max(m.impressions / nullif(v.avg, 0)) as ratio
+    select a.handle, a.name, max(m.impressions / nullif(v.avg, 0))::float as ratio
     from posts p join post_latest m on m.post_id = p.id join avg30 v on v.account_id = p.account_id join accounts a on a.id = p.account_id
     where p.created_at > now() - interval '2 days'
     group by a.handle, a.name having max(m.impressions / nullif(v.avg, 0)) >= 3`;
@@ -233,8 +233,8 @@ export async function alerts(): Promise<Alert[]> {
     group by a.handle, a.name`;
   const label = (r: { name: string | null; handle: string }) => r.name ?? '@' + r.handle;
   return [
-    ...surge.map((r) => ({ kind: 'surge' as const, handle: r.handle, name: label(r), text: `投稿が通常の${r.ratio.toFixed(1)}倍のインプ`, tab: 'posts' })),
-    ...drop.map((r) => ({ kind: 'drop' as const, handle: r.handle, name: label(r), text: `7日インプが前週比 ${Math.round(r.change * 100)}%`, tab: 'analysis' })),
+    ...surge.map((r) => ({ kind: 'surge' as const, handle: r.handle, name: label(r), text: `投稿が通常の${Number(r.ratio).toFixed(1)}倍のインプ`, tab: 'posts' })),
+    ...drop.map((r) => ({ kind: 'drop' as const, handle: r.handle, name: label(r), text: `7日インプが前週比 ${Math.round(Number(r.change) * 100)}%`, tab: 'analysis' })),
     ...neg
       .filter((r) => r.recent >= 3 && r.recent > (r.before / 6) * 2)
       .map((r) => ({ kind: 'negative' as const, handle: r.handle, name: label(r), text: `否定的な口コミが24時間で${r.recent}件`, tab: 'kw' })),
