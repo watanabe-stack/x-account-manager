@@ -167,6 +167,18 @@ export async function lookupUsers(handles: string[]): Promise<XUser[]> {
   return out;
 }
 
+/** ユーザー番号から引く(@名が変わっても同じ人を追える) */
+export async function lookupUsersByIds(ids: string[]): Promise<XUser[]> {
+  const out: XUser[] = [];
+  for (let i = 0; i < ids.length; i += 100) {
+    const res = await get('/users', { ids: ids.slice(i, i + 100).join(','), 'user.fields': 'public_metrics,name,profile_image_url' });
+    const data = (res.data ?? []) as XUser[];
+    usage.userReads += data.length;
+    out.push(...data);
+  }
+  return out;
+}
+
 /** あるユーザーの投稿を since 以降すべて取る(リポストは除く) */
 export async function userTweetsSince(userId: string, since: Date, ownHandle: string): Promise<ParsedPost[]> {
   const out: ParsedPost[] = [];

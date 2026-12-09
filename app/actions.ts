@@ -2,6 +2,8 @@
 import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 import * as q from '@/lib/queries';
+import { sql } from '@/lib/db';
+import { refreshProfiles } from '@/lib/collect';
 import { parseRecipients } from '@/lib/mail';
 import { sendReport } from '@/lib/deliver';
 import { setConfig } from '@/lib/config';
@@ -20,6 +22,14 @@ export async function addAccountAction(form: FormData) {
   // 1行に1つ(またはスペース・カンマ区切り)で、@名やURLをまとめて登録できる
   const items = String(form.get('handle') ?? '').split(/[\s,、]+/).map(cleanHandle).filter((h) => /^[a-z0-9_]{1,15}$/.test(h));
   for (const h of new Set(items)) await q.addAccount(h, form.get('competitor') === '1');
+  // 登録したらすぐに表示名と番号を取りに行く(1件約1.5円)。失敗しても次の収集で取り直す
+  try {
+    const fresh = await sql()<{ id: number; handle: string; x_user_id: string | null }[]>`
+      select id, handle, x_user_id from accounts where x_user_id is null`;
+    if (fresh.length) await refreshProfiles(fresh);
+  } catch (e) {
+    console.error(e);
+  }
   revalidatePath('/', 'layout');
   redirect(`/settings?added=${items.length}`);
 }

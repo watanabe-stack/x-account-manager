@@ -128,3 +128,6 @@ create table if not exists app_config (
   value      text not null,
   updated_at timestamptz not null default now()
 );
+
+-- 初回の30日分の取り込みが済んだ時刻(@名の変更とは無関係に、アカウントの番号で管理する)
+alter table accounts add column if not exists backfilled_at timestamptz;

@@ -1,7 +1,7 @@
 // 1日1回の収集処理。Vercel Cron(朝6時)または `npm run collect` で動く。
 import { sql } from './db';
 import { judgeSentiment } from './sentiment';
-import { lookupUsers, searchRecent, tweetsByIds, userTweetsSince, usage, type ParsedPost } from './x';
+import { lookupUsers, lookupUsersByIds, searchRecent, tweetsByIds, userTweetsSince, usage, type ParsedPost, type XUser } from './x';
 
 const DAY = 86_400_000;
 // 投稿後この日数目に指標を取り直す(費用と精度のバランス。設計案の「標準」)
@@ -39,34 +39,28 @@ export async function collect(log: (s: string) => void = console.log) {
 
   try {
     // 1. プロフィールとフォロワー数(全アカウントまとめて)
-    const accounts = await db<{ id: number; handle: string; x_user_id: string | null; is_competitor: boolean }[]>`
-      select id, handle, x_user_id, is_competitor from accounts order by id`;
-    const users = await lookupUsers(accounts.map((a) => a.handle));
+    const accounts = await db<{ id: number; handle: string; x_user_id: string | null; is_competitor: boolean; backfilled_at: Date | null }[]>`
+      select id, handle, x_user_id, is_competitor, backfilled_at from accounts order by id`;
+    const users = await refreshProfiles(accounts, errors);
     for (const u of users) {
-      const acc = accounts.find((a) => a.handle === u.username.toLowerCase());
-      if (!acc) continue;
-      acc.x_user_id = u.id;
-      await db`update accounts set x_user_id = ${u.id}, name = ${u.name}, profile_image = ${u.profile_image_url ?? null} where id = ${acc.id}`;
-      if (u.public_metrics) {
-        await db`
-          insert into follower_snapshots (account_id, day, followers, following, post_count)
-          values (${acc.id}, ${today}, ${u.public_metrics.followers_count}, ${u.public_metrics.following_count}, ${u.public_metrics.tweet_count})
-          on conflict (account_id, day) do update set followers = excluded.followers, following = excluded.following, post_count = excluded.post_count`;
-      }
+      const acc = accounts.find((a) => a.x_user_id === u.id);
+      if (!acc || !u.public_metrics) continue;
+      await db`
+        insert into follower_snapshots (account_id, day, followers, following, post_count)
+        values (${acc.id}, ${today}, ${u.public_metrics.followers_count}, ${u.public_metrics.following_count}, ${u.public_metrics.tweet_count})
+        on conflict (account_id, day) do update set followers = excluded.followers, following = excluded.following, post_count = excluded.post_count`;
     }
     log(`プロフィール ${users.length}/${accounts.length} 件`);
 
     // 2. 新しい投稿(初回は30日分、以降は直近2日分)と、指標の取り直し
     for (const acc of accounts) {
-      if (!acc.x_user_id) {
-        errors.push(`@${acc.handle} が見つかりません(非公開・凍結・名前変更の可能性)`);
-        continue;
-      }
+      if (!acc.x_user_id) continue; // 見つからなかったものはプロフィールの段階で記録済み
       try {
-        const [{ has }] = await db`select exists(select 1 from posts where account_id = ${acc.id}) as has`;
+        const has = !!acc.backfilled_at;
         const since = new Date(now.getTime() - (has ? 2 : 30) * DAY);
         const fresh = await userTweetsSince(acc.x_user_id, since, acc.handle);
         await savePosts(acc.id, fresh, now);
+        if (!has) await db`update accounts set backfilled_at = ${now} where id = ${acc.id}`;
 
         // 投稿から1・3・7・14・30日目のものを取り直す(今日まだ取っていないもの)
         const due = await db<{ id: string }[]>`
@@ -145,13 +139,21 @@ export async function collectHourly(log: (s: string) => void = console.log) {
   usage.userReads = 0;
   const [run] = await db`insert into collect_runs default values returning id`;
   const errors: string[] = [];
-  const accounts = await db<{ id: number; handle: string; x_user_id: string }[]>`
-    select id, handle, x_user_id from accounts where not is_competitor and x_user_id is not null order by id`;
+  // 登録したばかりで番号・表示名がまだのアカウントだけ、プロフィールを取る
+  const fresh = await db<{ id: number; handle: string; x_user_id: string | null }[]>`
+    select id, handle, x_user_id from accounts where x_user_id is null or name is null order by id`;
+  if (fresh.length) await refreshProfiles(fresh, errors);
+  const accounts = await db<{ id: number; handle: string; x_user_id: string; is_competitor: boolean; backfilled_at: Date | null }[]>`
+    select id, handle, x_user_id, is_competitor, backfilled_at from accounts
+    where x_user_id is not null and (not is_competitor or backfilled_at is null) order by id`;
   let n = 0;
   for (const acc of accounts) {
     try {
-      const posts = await userTweetsSince(acc.x_user_id, new Date(now.getTime() - 3 * 3600_000), acc.handle);
+      // 初回は過去30日分を取り込む(翌朝を待たずに数字が出る)。以降は直近3時間
+      const since = acc.backfilled_at ? new Date(now.getTime() - 3 * 3600_000) : new Date(now.getTime() - 30 * DAY);
+      const posts = await userTweetsSince(acc.x_user_id, since, acc.handle);
       await savePosts(acc.id, posts, now);
+      if (!acc.backfilled_at) await db`update accounts set backfilled_at = ${now} where id = ${acc.id}`;
       n += posts.length;
     } catch (e) {
       errors.push(`@${acc.handle}: ${(e as Error).message}`);
@@ -164,3 +166,47 @@ export async function collectHourly(log: (s: string) => void = console.log) {
   log(`1時間ごとの収集: ${accounts.length} アカウント、投稿 ${n} 件`);
   return { posts: n, errors };
 }
+
+/**
+ * プロフィールを取り直す。番号がわかっているアカウントは番号で引くので、@名が変わっても同じアカウントとして記録が続く。
+ * @名が変わっていたら、こちらの@名も新しいものに書き換える。
+ */
+export async function refreshProfiles(
+  accounts: { id: number; handle: string; x_user_id: string | null }[],
+  errors: string[] = [],
+): Promise<XUser[]> {
+  const db = sql();
+  const byId = accounts.filter((a) => a.x_user_id);
+  const byHandle = accounts.filter((a) => !a.x_user_id);
+  const users = [
+    ...(byId.length ? await lookupUsersByIds(byId.map((a) => a.x_user_id!)) : []),
+    ...(byHandle.length ? await lookupUsers(byHandle.map((a) => a.handle)) : []),
+  ];
+  for (const u of users) {
+    const handle = u.username.toLowerCase();
+    const acc = accounts.find((a) => a.x_user_id === u.id) ?? accounts.find((a) => !a.x_user_id && a.handle === handle);
+    if (!acc) continue;
+    // 同じ人が別の行で登録済みなら(新しい@名で登録し直した等)、古い行に記録をまとめる
+    const [dup] = await db<{ id: number }[]>`select id from accounts where x_user_id = ${u.id} and id <> ${acc.id}`;
+    if (dup) {
+      await db`delete from accounts where id = ${acc.id}`;
+      await db`update accounts set handle = ${handle}, name = ${u.name}, profile_image = ${u.profile_image_url ?? null} where id = ${dup.id}`;
+      acc.x_user_id = u.id;
+      continue;
+    }
+    if (handle !== acc.handle) {
+      const [taken] = await db<{ id: number }[]>`select id from accounts where handle = ${handle} and id <> ${acc.id}`;
+      if (taken) {
+        errors.push(`@${acc.handle} は @${handle} に名前が変わりましたが、@${handle} が別に登録されています。どちらかを削除してください`);
+        continue;
+      }
+    }
+    await db`update accounts set x_user_id = ${u.id}, handle = ${handle}, name = ${u.name}, profile_image = ${u.profile_image_url ?? null} where id = ${acc.id}`;
+    acc.x_user_id = u.id;
+    acc.handle = handle;
+  }
+  for (const a of accounts) if (!users.some((u) => u.id === a.x_user_id)) errors.push(`@${a.handle} が見つかりません(非公開・凍結・削除の可能性)`);
+  log0(`プロフィール ${users.length}/${accounts.length} 件`);
+  return users;
+}
+const log0 = (s: string) => console.log(s);
