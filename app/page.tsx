@@ -12,6 +12,7 @@ const ALERT_CHIP: Record<string, [string, string]> = {
   surge: ['急伸', 'mention'],
   drop: ['下降', 'quote'],
   negative: ['否定的な口コミ', 'negative'],
+  measure: ['答え合わせ', 'reply'],
 };
 
 export default async function Home({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {

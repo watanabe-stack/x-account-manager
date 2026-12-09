@@ -45,7 +45,15 @@ export async function addMeasureAction(form: FormData) {
   const day = String(form.get('day'));
   const text = String(form.get('text') ?? '').trim();
   if (!a || !/^\d{4}-\d{2}-\d{2}$/.test(day) || !text) return;
-  await q.addMeasure(a.id, day, text.slice(0, 200));
+  // 答え合わせ(任意): 見る指標・目標%・何日後に判定するか
+  const metric = String(form.get('metric') ?? '');
+  const target = Number(String(form.get('target_pct') ?? '').replace(/[％%+＋\s]/g, '').normalize('NFKC'));
+  const after = Number(form.get('after_days')) || 14;
+  const hypothesis = String(form.get('hypothesis') ?? '').trim().slice(0, 300) || null;
+  const plan = metric && Number.isFinite(target) && String(form.get('target_pct') ?? '').trim()
+    ? { hypothesis, metric, target_pct: target, check_day: new Date(Date.parse(day + 'T00:00:00Z') + after * 86_400_000).toISOString().slice(0, 10) }
+    : null;
+  await q.addMeasure(a.id, day, text.slice(0, 200), plan);
   redirect(`/accounts/${handle}?tab=test&pivot=${day}`);
 }
 

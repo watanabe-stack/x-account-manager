@@ -100,6 +100,11 @@ create table if not exists measures (
   text       text not null,
   created_at timestamptz not null default now()
 );
+-- 答え合わせ: 仮説・見る指標・目標(%)・判定日
+alter table measures add column if not exists hypothesis text;
+alter table measures add column if not exists metric text;
+alter table measures add column if not exists target_pct numeric;
+alter table measures add column if not exists check_day date;
 
 -- 監視キーワードと、その検索結果(口コミ)
 create table if not exists keywords (

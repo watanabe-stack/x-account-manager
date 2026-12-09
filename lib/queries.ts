@@ -174,13 +174,33 @@ export async function speedStats(accountId: number) {
   return r ?? { h1: null, d1: null, d7: null, n: 0, nh: 0 };
 }
 
+export type MeasureRow = { id: number; day: string; text: string; hypothesis: string | null; metric: string | null; target_pct: number | null; check_day: string | null };
+
 export async function listMeasures(accountId: number) {
-  return sql()<{ id: number; day: string; text: string }[]>`
-    select id, to_char(day, 'YYYY-MM-DD') as day, text from measures where account_id = ${accountId} order by day desc, id desc`;
+  return sql()<MeasureRow[]>`
+    select id, to_char(day, 'YYYY-MM-DD') as day, text, hypothesis, metric, target_pct, to_char(check_day, 'YYYY-MM-DD') as check_day
+    from measures where account_id = ${accountId} order by day desc, id desc`;
 }
 
-export async function addMeasure(accountId: number, day: string, text: string) {
-  await sql()`insert into measures (account_id, day, text) values (${accountId}, ${day}, ${text})`;
+export async function addMeasure(accountId: number, day: string, text: string, plan?: { hypothesis: string | null; metric: string; target_pct: number; check_day: string } | null) {
+  await sql()`insert into measures (account_id, day, text, hypothesis, metric, target_pct, check_day)
+    values (${accountId}, ${day}, ${text}, ${plan?.hypothesis ?? null}, ${plan?.metric ?? null}, ${plan?.target_pct ?? null}, ${plan?.check_day ?? null})`;
+}
+
+/** 管理アカウント全部の投稿(横展開の比較用) */
+export async function allStorePosts(r: { from: string; to: string }) {
+  const db = sql();
+  const [accounts, posts] = await Promise.all([
+    db<{ id: number; handle: string; name: string | null }[]>`select id, handle, name from accounts where not is_competitor order by id`,
+    db<(PostRow & { account_id: number })[]>`
+      select p.account_id, p.id, p.created_at, p.text, p.kind, p.reply_to, p.quote_of, p.mentions, p.media, p.has_url, p.hashtags,
+        p.char_len, p.tag, coalesce(m.impressions, 0) as impressions, coalesce(m.likes, 0) as likes,
+        coalesce(m.reposts, 0) as reposts, coalesce(m.replies, 0) as replies, coalesce(m.quotes, 0) as quotes
+      from posts p join accounts a on a.id = p.account_id and not a.is_competitor
+      left join post_latest m on m.post_id = p.id
+      where ${inDays(r)}`,
+  ]);
+  return accounts.map((a) => ({ id: a.id, handle: a.handle, label: a.name ?? '@' + a.handle, posts: posts.filter((p) => p.account_id === a.id) }));
 }
 
 export async function deleteMeasure(id: number) {
@@ -239,7 +259,7 @@ export async function dailyUsage() {
   return rows.map((r) => ({ ...r, usd: r.posts * 0.005 + r.users * 0.01 }));
 }
 
-export type Alert = { kind: 'surge' | 'drop' | 'negative'; handle: string; name: string; text: string; tab: string };
+export type Alert = { kind: 'surge' | 'drop' | 'negative' | 'measure'; handle: string; name: string; text: string; tab: string };
 
 /** お知らせ: 急伸した投稿、7日インプの大幅減、否定的な口コミの増加 */
 export async function alerts(): Promise<Alert[]> {
@@ -270,8 +290,15 @@ export async function alerts(): Promise<Alert[]> {
     from keyword_hits h join keywords k on k.id = h.keyword_id join accounts a on a.id = k.account_id
     where h.sentiment = 'negative' and h.created_at > now() - interval '7 days'
     group by a.handle, a.name`;
+  // 答え合わせの日(判定日+3日で数字が固まる)から7日以内の施策
+  const due = await db<{ handle: string; name: string | null; text: string }[]>`
+    select a.handle, a.name, m.text from measures m join accounts a on a.id = m.account_id
+    where m.metric is not null and m.check_day is not null
+      and (m.check_day + 3) between (now() at time zone 'Asia/Tokyo')::date - 7 and (now() at time zone 'Asia/Tokyo')::date
+    order by m.check_day`;
   const label = (r: { name: string | null; handle: string }) => r.name ?? '@' + r.handle;
   return [
+    ...due.map((r) => ({ kind: 'measure' as const, handle: r.handle, name: label(r), text: `施策「${r.text.slice(0, 30)}」の答え合わせが出ました`, tab: 'test' })),
     ...surge.map((r) => ({ kind: 'surge' as const, handle: r.handle, name: label(r), text: `投稿が通常の${Number(r.ratio).toFixed(1)}倍のインプ`, tab: 'posts' })),
     ...drop.map((r) => ({ kind: 'drop' as const, handle: r.handle, name: label(r), text: `7日インプが前週比 ${Math.round(Number(r.change) * 100)}%`, tab: 'analysis' })),
     ...neg

@@ -50,7 +50,7 @@ export const SLOTS: [string, (h: number) => boolean][] = [
 ];
 
 /** 判定・比較に使う要素の一覧 */
-function features(tags: string[]): [string, string, string, (p: InsightPost) => boolean][] {
+export function features(tags: string[]): [string, string, string, (p: InsightPost) => boolean][] {
   return [
     ...SLOTS.map(([l, f]) => [`slot:${l}`, l + 'の投稿', '時間帯', (p: InsightPost) => f(jstHour(p.created_at))] as [string, string, string, (p: InsightPost) => boolean]),
     ['day:weekend', '土日の投稿', '曜日', (p) => [0, 6].includes(jstDow(p.created_at))],
@@ -169,4 +169,103 @@ export function advice(fs: Factor[], posts: InsightPost[], topPartner?: { label:
     .filter((a) => (seen.has(a.text) ? false : (seen.add(a.text), true)))
     .slice(0, 3)
     .map(({ text, why }) => ({ text, why }));
+}
+
+// ---- 店舗間の横展開 ----
+
+export type StorePosts<T extends InsightPost = InsightPost> = { id: number; handle: string; label: string; posts: T[] };
+
+export type CrossPattern = {
+  key: string;
+  label: string;
+  group: string;
+  works: { label: string; handle: string; lift: number }[]; // 効いている店舗(倍率1.3以上)
+  avgLift: number;
+  recommend: { label: string; handle: string; share: number }[]; // まだ少ない店舗
+};
+
+const CROSS_SKIP = new Set(['kind:post', 'kind:reply', 'kind:quote', 'kind:mention', 'media:none']);
+
+/**
+ * 2店舗以上で「ある投稿のほうが1.3倍以上伸びている」型を探し、
+ * その型の投稿が全体の20%未満で、その店ではっきり逆効果(0.8倍以下)と出ていない店舗に勧める。
+ */
+export function crossPatterns(stores: StorePosts[], tags: string[], now = Date.now()): CrossPattern[] {
+  const feats = features(tags).filter(([k]) => !CROSS_SKIP.has(k));
+  const per = stores.map((s) => {
+    const mature = maturePosts(s.posts, now);
+    return { s, mature, fs: new Map(factors(s.posts, tags, now).map((f) => [f.key, f])) };
+  });
+  const out: CrossPattern[] = [];
+  for (const [key, label, group, f] of feats) {
+    const works = per.filter((x) => (x.fs.get(key)?.lift ?? 0) >= 1.3).map((x) => ({ label: x.s.label, handle: x.s.handle, lift: x.fs.get(key)!.lift }));
+    if (works.length < 2) continue;
+    const recommend = per
+      .filter((x) => x.mature.length >= 8)
+      .map((x) => ({ x, share: x.mature.filter(f).length / x.mature.length }))
+      .filter(({ x, share }) => share < 0.2 && !((x.fs.get(key)?.lift ?? 1) <= 0.8))
+      .map(({ x, share }) => ({ label: x.s.label, handle: x.s.handle, share }))
+      .sort((a, b) => a.share - b.share);
+    const avgLift = Math.exp(works.reduce((s, w) => s + Math.log(w.lift), 0) / works.length);
+    out.push({ key, label, group, works: works.sort((a, b) => b.lift - a.lift), avgLift, recommend });
+  }
+  // 効いている店舗が多く、勧め先がある型を上に
+  return out.sort((a, b) => (b.recommend.length > 0 ? 1 : 0) - (a.recommend.length > 0 ? 1 : 0) || b.works.length - a.works.length || b.avgLift - a.avgLift);
+}
+
+/** 各店舗の「当たり」投稿を、いつもの何倍かの大きい順に */
+export function crossHits<T extends InsightPost>(stores: StorePosts<T>[], limit = 15, now = Date.now()) {
+  const hits: { store: StorePosts<T>; post: T; ratio: number }[] = [];
+  for (const s of stores) {
+    const v = verdicts(s.posts, now);
+    for (const p of s.posts) {
+      const x = v.get(p.id);
+      if (x?.label === '当たり' && x.ratio) hits.push({ store: s, post: p, ratio: x.ratio });
+    }
+  }
+  return hits.sort((a, b) => b.ratio - a.ratio).slice(0, limit);
+}
+
+// ---- 施策の答え合わせ ----
+
+export const MEASURE_METRICS: Record<string, string> = {
+  imp: '1日あたりインプ',
+  per_post: '1投稿あたりインプ',
+  er: 'エンゲージメント率',
+  posts: '1日あたり投稿数',
+};
+
+export type DayStat = { day: string; posts: number; imp: number; eng: number };
+
+export type Judgement =
+  | { state: 'none' }
+  | { state: 'waiting'; daysLeft: number; before: number; after: number | null; change: number | null }
+  | { state: 'done'; achieved: boolean; before: number; after: number; change: number | null };
+
+const addDay = (d: string, n: number) => new Date(Date.parse(d + 'T00:00:00Z') + n * 86_400_000).toISOString().slice(0, 10);
+const dayDiff = (a: string, b: string) => Math.round((Date.parse(b + 'T00:00:00Z') - Date.parse(a + 'T00:00:00Z')) / 86_400_000);
+
+function metricOf(metric: string, xs: DayStat[], days: number) {
+  const imp = xs.reduce((s, d) => s + d.imp, 0), eng = xs.reduce((s, d) => s + d.eng, 0), posts = xs.reduce((s, d) => s + d.posts, 0);
+  if (metric === 'per_post') return posts ? imp / posts : 0;
+  if (metric === 'er') return imp ? eng / imp : 0;
+  if (metric === 'posts') return posts / Math.max(1, days);
+  return imp / Math.max(1, days);
+}
+
+/**
+ * 施策日から判定日の前日までを「後」、その直前の同じ日数を「前」として、指標の変化率を目標と比べる。
+ * 後の期間の投稿は72時間たたないと数字が固まらないため、判定は判定日+3日以降に確定させる。
+ */
+export function judgeMeasure(m: { day: string; metric: string | null; target_pct: number | null; check_day: string | null }, daily: DayStat[], today: string): Judgement {
+  if (!m.metric || m.target_pct == null || !m.check_day) return { state: 'none' };
+  const len = Math.max(1, dayDiff(m.day, m.check_day));
+  const bFrom = addDay(m.day, -len), bTo = addDay(m.day, -1), aTo = addDay(m.check_day, -1);
+  const before = metricOf(m.metric, daily.filter((d) => d.day >= bFrom && d.day <= bTo), len);
+  const settle = addDay(m.check_day, 3);
+  const elapsed = Math.min(len, Math.max(0, dayDiff(m.day, today)));
+  const after = elapsed > 0 ? metricOf(m.metric, daily.filter((d) => d.day >= m.day && d.day <= aTo && d.day < today), elapsed) : null;
+  const change = after != null && before ? after / before - 1 : null;
+  if (today < settle) return { state: 'waiting', daysLeft: dayDiff(today, settle), before, after, change };
+  return { state: 'done', achieved: change != null && change * 100 >= m.target_pct, before, after: after ?? 0, change };
 }

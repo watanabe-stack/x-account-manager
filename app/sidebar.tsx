@@ -24,12 +24,15 @@ export function Sidebar({ accounts }: { accounts: A[] }) {
   return (
     <nav className={`side${open ? ' open' : ''}`} aria-label="アカウント">
       <button type="button" className="side-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
-        <span>{current ? current.name ?? '@' + current.handle : path === '/' ? '全アカウント' : 'メニュー'}</span>
+        <span>{current ? current.name ?? '@' + current.handle : path === '/' ? '全アカウント' : path === '/playbook' ? '店舗間の横展開' : 'メニュー'}</span>
         <span aria-hidden>{open ? '▲' : '▼'}</span>
       </button>
       <div className="side-list">
       <Link href="/" className={path === '/' ? 'on' : ''} style={{ fontWeight: 700 }}>
         全アカウント
+      </Link>
+      <Link href="/playbook" className={path === '/playbook' ? 'on' : ''}>
+        店舗間の横展開
       </Link>
       <div className="group">管理アカウント({own.length})</div>
       {own.length ? own.map(item) : <Link href="/settings" className="add">＋ 管理アカウントを登録</Link>}

@@ -3,7 +3,7 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import * as q from '@/lib/queries';
 import { parseRange, PRESETS, rangeQuery, type Range } from '@/lib/range';
-import { advice, factors, verdicts } from '@/lib/insights';
+import { advice, factors, judgeMeasure, MEASURE_METRICS, verdicts, type Judgement } from '@/lib/insights';
 import { fmt, jst, jstDayOffset, KIND_LABEL, pct, signedPct, TAGS } from '@/lib/format';
 import { BarCell, DailyBars, FollowerChart, Heatmap } from '../../components/charts';
 import { PrintButton } from '../../components/print-button';
@@ -438,7 +438,9 @@ async function TestTab({ id, handle, pivot: pivotIn, span: spanIn }: { id: numbe
   const addDays = (d: string, n: number) => new Date(Date.parse(d) + n * 86_400_000).toISOString().slice(0, 10);
   const from = addDays(pivot, -span), to = addDays(pivot, span - 1);
   const chartFrom = jstDayOffset(-89), today = jstDayOffset(0);
-  const daily = await q.dailyStats(id, chartFrom < from ? chartFrom : from, today);
+  // 答え合わせの「前」の期間まで含めて読む
+  const earliest = [chartFrom, from, ...measures.filter((m) => m.check_day).map((m) => addDays(m.day, -Math.max(1, (Date.parse(m.check_day!) - Date.parse(m.day)) / 86_400_000)))].sort()[0];
+  const daily = await q.dailyStats(id, earliest, today);
   const map = new Map(daily.map((d) => [d.day, d]));
   const allDays: { day: string; imp: number }[] = [];
   for (let d = chartFrom; d <= today; d = addDays(d, 1)) allDays.push({ day: d, imp: map.get(d)?.imp ?? 0 });
@@ -484,32 +486,62 @@ async function TestTab({ id, handle, pivot: pivotIn, span: spanIn }: { id: numbe
         <DailyBars days={allDays} from={from} pivot={pivot} to={to} />
       </section>
       <section className="card">
-        <div className="ct">施策ログ</div>
-        <div className="cs">提案や変更を記録。「この日で比較」で上の基準日に設定。分析タブのフォロワー推移にも点線で出ます</div>
-        <form action={addMeasureAction} className="form pad" style={{ paddingBottom: 10 }}>
+        <div className="ct">施策ログと答え合わせ</div>
+        <div className="cs">やったことを記録します。「答え合わせ」を入れておくと、判定日に前の同じ日数と比べて目標に届いたかを自動で判定し、全アカウント画面のお知らせにも出します</div>
+        <form action={addMeasureAction} className="pad measure-form">
           <input type="hidden" name="handle" value={handle} />
-          <label>日付<input className="input" type="date" name="day" defaultValue={today} required /></label>
-          <label style={{ flex: '1 1 240px' }}>内容<input className="input" name="text" placeholder="例:投稿を19時台に変更" required /></label>
-          <button className="btn">記録する</button>
+          <div className="form">
+            <label>実施した日<input className="input" type="date" name="day" defaultValue={today} required /></label>
+            <label style={{ flex: '1 1 260px' }}>やったこと<input className="input" name="text" placeholder="例:投稿を19時台に変更" required /></label>
+          </div>
+          <details>
+            <summary>答え合わせを設定する(おすすめ)</summary>
+            <div className="form" style={{ marginTop: 8 }}>
+              <label style={{ flex: '1 1 100%' }}>仮説(なぜ効くと思うか)<input className="input" name="hypothesis" placeholder="例:来店前の夕方に見る人が多いので、19時台のほうがインプが伸びるはず" /></label>
+              <label>見る数字
+                <select className="input" name="metric" defaultValue="imp">
+                  {Object.entries(MEASURE_METRICS).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+                </select>
+              </label>
+              <label>目標(何%伸ばすか)<input className="input" name="target_pct" inputMode="decimal" placeholder="例:20" style={{ width: 120 }} /></label>
+              <label>判定するのは
+                <select className="input" name="after_days" defaultValue="14">
+                  {[7, 14, 30].map((n) => <option key={n} value={n}>{n}日後</option>)}
+                </select>
+              </label>
+            </div>
+            <div className="sub" style={{ fontSize: 12, marginTop: 4 }}>投稿の数字が固まるのを待つため、結果は判定日の3日後に出ます。目標を空欄にすると、答え合わせなしの記録になります</div>
+          </details>
+          <div style={{ marginTop: 10 }}><button className="btn">記録する</button></div>
         </form>
-        <table>
-          <tbody>
-            {measures.map((m) => (
-              <tr key={m.id}>
-                <td className="nowrap sub" style={{ fontSize: 13, width: 100 }}>{m.day.replace(/-/g, '/')}</td>
-                <td>{m.text}</td>
-                <td className="n" style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
-                  <Link className="btn ghost" style={{ display: 'inline-flex', alignItems: 'center' }} href={`/accounts/${handle}?tab=test&pivot=${m.day}&span=${span}`}>この日で比較</Link>
-                  <form action={deleteMeasureAction}>
-                    <input type="hidden" name="id" value={m.id} />
-                    <input type="hidden" name="handle" value={handle} />
-                    <button className="btn ghost">削除</button>
-                  </form>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <div className="scroll">
+          <table>
+            <tbody>
+              {measures.map((m) => {
+                const j = judgeMeasure(m, daily, today);
+                return (
+                  <tr key={m.id}>
+                    <td className="nowrap sub" style={{ fontSize: 13, width: 100 }}>{m.day.replace(/-/g, '/')}</td>
+                    <td>
+                      <div>{m.text}</div>
+                      {m.hypothesis && <div className="sub" style={{ fontSize: 12 }}>仮説: {m.hypothesis}</div>}
+                      {m.metric && <div className="sub" style={{ fontSize: 12 }}>目標: {MEASURE_METRICS[m.metric] ?? m.metric}を{Number(m.target_pct) >= 0 ? '+' : ''}{m.target_pct}%(判定日 {m.check_day?.replace(/-/g, '/')})</div>}
+                    </td>
+                    <td className="nowrap"><MeasureResult j={j} metric={m.metric} /></td>
+                    <td className="n"><div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
+                      <Link className="btn ghost" style={{ display: 'inline-flex', alignItems: 'center' }} href={`/accounts/${handle}?tab=test&pivot=${m.day}&span=${span}`}>この日で比較</Link>
+                      <form action={deleteMeasureAction}>
+                        <input type="hidden" name="id" value={m.id} />
+                        <input type="hidden" name="handle" value={handle} />
+                        <button className="btn ghost">削除</button>
+                      </form>
+                    </div></td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
       </section>
     </>
   );
@@ -612,4 +644,12 @@ async function ReportTab({ id, handle, name, me, sent }: { id: number; handle: s
     </section>
     </>
   );
+}
+
+function MeasureResult({ j, metric }: { j: Judgement; metric: string | null }) {
+  if (j.state === 'none') return <span className="sub" style={{ fontSize: 12 }}>答え合わせなし</span>;
+  const f = (n: number) => (metric === 'er' ? pct(n) : metric === 'posts' ? n.toFixed(1) : fmt(n));
+  const nums = <div className="sub" style={{ fontSize: 12 }}>{f(j.before)} → {j.after == null ? '-' : f(j.after)}({signedPct(j.change)})</div>;
+  if (j.state === 'waiting') return <div><span className="verdict plain">判定まであと{j.daysLeft}日</span>{j.after != null && nums}</div>;
+  return <div><span className={`verdict ${j.achieved ? 'hit' : 'miss'}`}>{j.achieved ? '達成' : (j.change ?? 0) >= 0 ? '未達(伸びた)' : '未達(下がった)'}</span>{nums}</div>;
 }
