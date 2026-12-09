@@ -44,7 +44,7 @@ export default async function Setup({ searchParams }: { searchParams: Promise<Re
         {sp.x && <div className={`cs ${sp.x === 'ok' ? 'good' : 'bad'}`} role="status">{sp.msg}</div>}
         {s.dbOk && (
           <form action={saveXTokenAction} className="form pad">
-            <label style={{ flex: '1 1 320px' }}>Bearer Token<input className="input" name="value" type="password" autoComplete="off" placeholder={s.xToken ? '設定済み(入れ直すときだけ貼り付け)' : 'AAAA…'} required /></label>
+            <label style={{ flex: '1 1 320px' }}>Bearer Token<input className="input" name="value" type="password" autoComplete="new-password" data-1p-ignore data-lpignore="true" placeholder={s.xToken ? '設定済み(入れ直すときだけ貼り付け)' : 'AAAA…'} required /></label>
             <button className="btn">保存して確認</button>
           </form>
         )}
@@ -69,7 +69,7 @@ export default async function Setup({ searchParams }: { searchParams: Promise<Re
         {sp.mail && <div className="cs good" role="status">保存しました</div>}
         {s.dbOk && (
           <form action={saveMailAction} className="form pad">
-            <label style={{ flex: '1 1 260px' }}>Resend の API Key<input className="input" name="key" type="password" autoComplete="off" placeholder={s.mail ? '設定済み' : 're_…'} /></label>
+            <label style={{ flex: '1 1 260px' }}>Resend の API Key<input className="input" name="key" type="password" autoComplete="new-password" data-1p-ignore data-lpignore="true" placeholder={s.mail ? '設定済み' : 're_…'} /></label>
             <label style={{ flex: '1 1 220px' }}>送信元アドレス<input className="input" name="from" type="email" placeholder="report@example.com" /></label>
             <button className="btn">保存</button>
           </form>
