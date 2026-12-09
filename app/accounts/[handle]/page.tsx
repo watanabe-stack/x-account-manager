@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import * as q from '@/lib/queries';
 import { parseRange, PRESETS, rangeQuery, type Range } from '@/lib/range';
+import { advice, factors, verdicts } from '@/lib/insights';
 import { fmt, jst, jstDayOffset, KIND_LABEL, pct, signedPct, TAGS } from '@/lib/format';
 import { BarCell, DailyBars, FollowerChart, Heatmap } from '../../components/charts';
 import { PrintButton } from '../../components/print-button';
@@ -78,6 +79,16 @@ export default async function AccountPage({ params, searchParams }: { params: Pr
   );
 }
 
+function VerdictChip({ v }: { v?: { label: string; ratio: number | null } }) {
+  if (!v) return null;
+  const cls = v.label === '当たり' ? 'hit' : v.label === '外れ' ? 'miss' : 'plain';
+  return (
+    <span className={`verdict ${cls}`}>
+      {v.label}{v.ratio != null && v.label !== '普通' ? ` ${v.ratio.toFixed(1)}倍` : ''}
+    </span>
+  );
+}
+
 /** 期間の切り替え(よく使う期間のボタンと、日付を入れる欄) */
 function PeriodBar({ handle, tab, r }: { handle: string; tab: string; r: Range }) {
   return (
@@ -113,7 +124,10 @@ function MediaThumb({ media }: { media: q.PostRow['media'] }) {
 }
 
 async function PostsTab({ id, handle, kind, editable, r }: { id: number; handle: string; kind: string | null; editable: boolean; r: Range }) {
-  const posts = await q.listPosts(id, kind && KIND_LABEL[kind] ? kind : null, r, 500);
+  const all = await q.listPosts(id, null, r, 2000);
+  const vd = verdicts(all);
+  const k = kind && KIND_LABEL[kind] ? kind : null;
+  const posts = all.filter((p) => !k || p.kind === k).slice(0, 500);
   const filters = [[null, 'すべて'], ['post', '通常'], ['reply', '返信'], ['quote', '引用'], ['mention', 'メンション']] as const;
   return (
     <section className="card">
@@ -125,7 +139,7 @@ async function PostsTab({ id, handle, kind, editable, r }: { id: number; handle:
       {posts.length === 0 ? <div className="empty">この期間の投稿はありません。</div> : (
         <div className="scroll">
           <table>
-            <thead><tr><th>日時</th><th>種類</th><th>投稿内容</th><th>タグ</th><th className="n">インプ</th><th className="n">エンゲージ率</th><th className="n">いいね</th><th className="n">リポスト</th><th className="n">返信</th></tr></thead>
+            <thead><tr><th>日時</th><th>種類</th><th>投稿内容</th><th>タグ</th><th className="n">インプ</th><th title="同じ種類の投稿のいつもの数字(中央値)と比べた判定。1.5倍以上で当たり、0.67倍以下で外れ。投稿後72時間は集計中">判定</th><th className="n">エンゲージ率</th><th className="n">いいね</th><th className="n">リポスト</th><th className="n">返信</th></tr></thead>
             <tbody>
               {posts.map((p) => {
                 const who = p.reply_to ? `返信先 @${p.reply_to}` : p.quote_of ? `引用元 @${p.quote_of}` : p.mentions.length ? `メンション ${p.mentions.map((m) => '@' + m).join(' ')}` : '';
@@ -150,6 +164,7 @@ async function PostsTab({ id, handle, kind, editable, r }: { id: number; handle:
                       ) : <span className="sub">{p.tag ?? ''}</span>}
                     </td>
                     <td className="n" style={{ fontWeight: 700 }}>{fmt(p.impressions)}</td>
+                    <td className="nowrap"><VerdictChip v={vd.get(p.id)} /></td>
                     <td className="n">{p.impressions ? pct((p.likes + p.reposts + p.replies) / p.impressions) : '-'}</td>
                     <td className="n">{fmt(p.likes)}</td>
                     <td className="n">{fmt(p.reposts)}</td>
@@ -228,7 +243,12 @@ function GroupTable({ rows }: { rows: Group[] }) {
 }
 
 async function AnalysisTab({ id, r }: { id: number; r: Range }) {
-  const [posts, fol, measures, speed] = await Promise.all([q.listPosts(id, null, r, 5000), q.followerSeries(id, r), q.listMeasures(id), q.speedStats(id)]);
+  const [posts, fol, measures, speed, partners] = await Promise.all([q.listPosts(id, null, r, 5000), q.followerSeries(id, r), q.listMeasures(id), q.speedStats(id), q.listPartners(id, r)]);
+  const fs = factors(posts, TAGS);
+  const tp = partners[0];
+  const todo = advice(fs, posts, tp ? { label: tp.name ? `${tp.name}(@${tp.handle})` : '@' + tp.handle, total: tp.total } : null);
+  const topF = fs.slice(0, 8);
+  const maxLift = Math.max(...topF.map((f) => Math.max(f.lift, 1 / f.lift)), 1);
   // 曜日(月=0)×3時間ごと
   const buckets = new Map<string, { sum: number; n: number }>();
   for (const p of posts) {
@@ -255,6 +275,45 @@ async function AnalysisTab({ id, r }: { id: number; r: Range }) {
   const last = fol.at(-1)?.followers, first30 = fol[0]?.followers;
   return (
     <div className="grid2">
+      <section className="card todo" style={{ gridColumn: '1 / -1' }}>
+        <div className="ct">今週やること</div>
+        <div className="cs">{r.label}の投稿を比べて、効き目が大きく、まだ伸ばす余地があるものから並べています(投稿後72時間未満の投稿は除外)</div>
+        {todo.length === 0 ? <div className="empty">この期間は投稿が少ないため、まだ提案できません(目安: 8件以上)。期間を長くすると出ることがあります。</div> : (
+          <ol>
+            {todo.map((t) => (
+              <li key={t.text}><b>{t.text}</b><div className="sub">{t.why}</div></li>
+            ))}
+          </ol>
+        )}
+      </section>
+      <section className="card" style={{ gridColumn: '1 / -1' }}>
+        <div className="ct">効いている要素・効いていない要素({r.label})</div>
+        <div className="cs">その要素がある投稿と、ない投稿のインプ中央値を比べた倍率。差が大きい順。1倍より大きいほど効いている</div>
+        {topF.length === 0 ? <div className="empty">比べられるだけの投稿がまだありません(各要素3件以上が必要)。</div> : (
+          <div className="scroll">
+            <table>
+              <thead><tr><th>要素</th><th>分類</th><th className="n">件数</th><th className="n">中央値インプ</th><th className="n">ない投稿</th><th>倍率</th></tr></thead>
+              <tbody>
+                {topF.map((f) => (
+                  <tr key={f.key}>
+                    <td>{f.label}</td>
+                    <td className="sub">{f.group}</td>
+                    <td className="n">{f.n}<span className="sub">({Math.round(f.share * 100)}%)</span></td>
+                    <td className="n">{fmt(f.median)}</td>
+                    <td className="n sub">{fmt(f.otherMedian)}</td>
+                    <td style={{ minWidth: 160 }}>
+                      <div className="liftbar">
+                        <span className={f.lift >= 1 ? 'up' : 'down'} style={{ width: `${Math.min(100, (Math.abs(Math.log(f.lift)) / Math.log(maxLift)) * 100)}%` }} />
+                        <b className={f.lift >= 1 ? 'good' : 'bad'}>{f.lift.toFixed(1)}倍</b>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
       <section className="card" style={{ gridColumn: '1 / -1' }}>
         <div className="ct">フォロワー推移</div>
         <div className="cs">点線は施策ログの日付。下の緑の棒は日ごとの増加数{last != null && first30 != null ? ` ・ 期間中の増減 ${last - first30 >= 0 ? '+' : ''}${fmt(last - first30)}` : ''}</div>

@@ -128,3 +128,13 @@ details.tools summary { cursor: pointer; color: var(--muted); padding: 4px 0; }
 .period-custom { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .period-custom .input { width: auto; min-height: 36px; padding: 4px 8px; }
 .period-custom .btn { min-height: 36px; padding: 0 12px; }
+.verdict { display: inline-block; font-size: 12px; border-radius: 999px; padding: 2px 8px; }
+.verdict.hit { background: #e3f4ea; color: #17663a; font-weight: 700; }
+.verdict.miss { background: #fdecea; color: #a12b22; }
+.verdict.plain { color: var(--muted); }
+.todo ol { margin: 0; padding: 4px 16px 14px 36px; display: grid; gap: 10px; }
+.todo li b { font-size: 15px; }
+.liftbar { display: flex; align-items: center; gap: 8px; }
+.liftbar span { display: block; height: 10px; border-radius: 4px; min-width: 2px; flex: 0 0 auto; max-width: 110px; }
+.liftbar span.up { background: #2f9e5a; }
+.liftbar span.down { background: #d4574b; }
