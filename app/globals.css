@@ -40,7 +40,10 @@ button, input, textarea, select { font-family: inherit; font-size: 13px; }
 .card .ct { padding: 14px 16px 2px; font-size: 14px; font-weight: 700; }
 .card .cs { padding: 0 16px 10px; font-size: 12px; color: var(--muted); }
 .card .pad { padding: 0 16px; }
-.grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); gap: 16px; }
+.grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(max(380px, calc(50% - 8px)), 1fr)); gap: 16px; }
+.grid2 > * { min-width: 0; }
+.card { min-width: 0; overflow: hidden; }
+@media (max-width: 480px) { .grid2 { grid-template-columns: 1fr; } }
 .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
 .kpi { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; }
 .kpi .l { font-size: 12px; color: var(--muted); }

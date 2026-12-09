@@ -226,6 +226,7 @@ function groupRows(posts: q.PostRow[], groups: [string, (p: q.PostRow) => boolea
 function GroupTable({ rows }: { rows: Group[] }) {
   const max = Math.max(1, ...rows.map((r) => r.avg));
   return (
+    <div className="scroll">
     <table>
       <thead><tr><th>区分</th><th className="n">投稿数</th><th>平均インプ</th><th className="n">エンゲージ率</th></tr></thead>
       <tbody>
@@ -239,6 +240,7 @@ function GroupTable({ rows }: { rows: Group[] }) {
         ))}
       </tbody>
     </table>
+    </div>
   );
 }
 
@@ -342,7 +344,9 @@ async function AnalysisTab({ id, r }: { id: number; r: Range }) {
       <section className="card">
         <div className="ct">タグ別の比較({r.label})</div>
         <div className="cs">投稿一覧で付けたタグごとの成績</div>
-        <GroupTable rows={tags} />
+        {tags.filter((t) => t.label !== 'タグなし').every((t) => t.n === 0)
+          ? <div className="empty">まだタグの付いた投稿がありません。投稿一覧の「タグ」欄で、告知・ノウハウなどを選ぶと、ここで比べられます。</div>
+          : <GroupTable rows={tags.filter((t) => t.n > 0)} />}
       </section>
     </div>
   );
