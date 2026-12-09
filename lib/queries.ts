@@ -79,6 +79,7 @@ export async function setPostTag(postId: string, tag: string | null) {
 
 export type PartnerRow = {
   handle: string;
+  name: string | null;
   count: number;
   replies: number;
   quotes: number;
@@ -104,9 +105,11 @@ export async function listPartners(accountId: number, days = 30): Promise<Partne
       count(*) filter (where how = 'reply')::int as replies,
       count(*) filter (where how = 'quote')::int as quotes,
       count(*) filter (where how = 'mention')::int as mentions,
-      sum(imp)::int as total, u.followers
-    from pairs left join x_users u on u.handle = pairs.handle
-    group by pairs.handle, u.followers
+      sum(imp)::int as total, coalesce(a.followers, u.followers) as followers, coalesce(a.name, nullif(u.name, '')) as name
+    from pairs
+    left join x_users u on u.handle = pairs.handle
+    left join (select ac.handle, ac.name, (select followers from follower_snapshots f where f.account_id = ac.id order by day desc limit 1) as followers from accounts ac) a on a.handle = pairs.handle
+    group by pairs.handle, u.followers, u.name, a.name, a.followers
     order by total desc
     limit 30`;
 }

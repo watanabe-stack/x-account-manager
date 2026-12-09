@@ -150,7 +150,10 @@ async function PartnersTab({ id }: { id: number }) {
               {rows.map((r, i) => (
                 <tr key={r.handle}>
                   <td className="sub" style={{ fontSize: 13 }}>{i + 1}</td>
-                  <td className="nowrap"><a href={`https://x.com/${r.handle}`} target="_blank" rel="noreferrer">@{r.handle}</a></td>
+                  <td>
+                    <a href={`https://x.com/${r.handle}`} target="_blank" rel="noreferrer" style={{ fontWeight: 500 }}>{r.name || '@' + r.handle}</a>
+                    {r.name && <div className="sub">@{r.handle}</div>}
+                  </td>
                   <td className="nowrap sub">返信{r.replies} ・ 引用{r.quotes} ・ メンション{r.mentions}</td>
                   <td className="n">{r.count}</td>
                   <td><BarCell value={r.total} max={max} top={i === 0} /></td>
@@ -429,7 +432,7 @@ async function ReportTab({ id, handle, name, me, sent }: { id: number; handle: s
   const lines = [
     `直近30日のインプレッションは ${fmt(me.imp30)}${delta != null ? `(前の30日比 ${signedPct(delta)})` : ''}、投稿は ${me.posts30} 件でした。`,
     folGain != null ? `フォロワーは30日で ${folGain >= 0 ? '+' : ''}${fmt(folGain)} 人です。` : '',
-    partners[0] ? `やりとりでは @${partners[0].handle} との返信・引用・メンションが最も多くのインプ(${fmt(partners[0].total)})を生みました。` : '',
+    partners[0] ? `やりとりでは ${partners[0].name ? `${partners[0].name}(@${partners[0].handle})` : '@' + partners[0].handle} との返信・引用・メンションが最も多くのインプ(${fmt(partners[0].total)})を生みました。` : '',
     recent.length ? `この期間の施策: ${recent.map((m) => `${m.day.slice(5).replace('-', '/')} ${m.text}`).join('、')}。` : '',
   ].filter(Boolean);
   return (
@@ -457,7 +460,7 @@ async function ReportTab({ id, handle, name, me, sent }: { id: number; handle: s
             <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 6 }}>インプが多かったやりとり相手</div>
             {partners.slice(0, 3).map((r) => (
               <div key={r.handle} style={{ display: 'flex', gap: 10, fontSize: 13, padding: '6px 0', borderBottom: '1px solid var(--line2)' }}>
-                <span style={{ flex: 1 }}>@{r.handle}</span><b>{fmt(r.total)}</b>
+                <span style={{ flex: 1 }}>{r.name || '@' + r.handle}{r.name && <span className="sub"> @{r.handle}</span>}</span><b>{fmt(r.total)}</b>
               </div>
             ))}
           </div>

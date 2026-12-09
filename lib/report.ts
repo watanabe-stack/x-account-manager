@@ -34,7 +34,7 @@ export type ReportData = {
   kpis: { label: string; value: string; note: string }[];
   summary: string[];
   topPosts: { text: string; impressions: number; date: string }[];
-  partners: { handle: string; total: number; count: number }[];
+  partners: { handle: string; name?: string | null; total: number; count: number }[];
   followers: { day: string; followers: number }[];
   measures: { day: string; text: string }[];
 };
@@ -58,7 +58,7 @@ export async function buildReport(accountId: number, period: Period): Promise<Re
       select p.text, coalesce(m.impressions, 0) as impressions, p.created_at
       from posts p left join post_latest m on m.post_id = p.id where ${inRange(period.from, period.to)}
       order by impressions desc limit 5`,
-    db<{ handle: string; total: number; count: number }[]>`
+    db<{ handle: string; name: string | null; total: number; count: number }[]>`
       with p as (
         select p.reply_to, p.quote_of, p.mentions, coalesce(m.impressions, 0) as imp
         from posts p left join post_latest m on m.post_id = p.id where ${inRange(period.from, period.to)}
@@ -67,7 +67,9 @@ export async function buildReport(accountId: number, period: Period): Promise<Re
         union all select quote_of, imp from p where quote_of is not null
         union all select unnest(mentions), imp from p
       )
-      select handle, sum(imp)::int as total, count(*)::int as count from pairs group by handle order by total desc limit 5`,
+      select pairs.handle, coalesce(max(a.name), max(nullif(u.name, ''))) as name, sum(imp)::int as total, count(*)::int as count
+      from pairs left join x_users u on u.handle = pairs.handle left join accounts a on a.handle = pairs.handle
+      group by pairs.handle order by total desc limit 5`,
     db<{ day: string; followers: number }[]>`
       select to_char(day, 'YYYY-MM-DD') as day, followers from follower_snapshots
       where account_id = ${accountId} and day between ${prevTo}::date and ${period.to}::date order by day`,
@@ -88,7 +90,7 @@ export async function buildReport(accountId: number, period: Period): Promise<Re
     `${period.label}のインプレッションは ${fmt(cur.imp)}${delta != null ? `(前の期間比 ${signedPct(delta)})` : ''}、投稿は ${cur.n} 件でした。`,
     folGain != null ? `フォロワーは期間中に ${folGain >= 0 ? '+' : ''}${fmt(folGain)} 人で、期末は ${fmt(folEnd)} 人です。` : '',
     posts[0] ? `最もインプが多かった投稿は「${posts[0].text.slice(0, 40)}${posts[0].text.length > 40 ? '…' : ''}」(${fmt(posts[0].impressions)})です。` : '',
-    partners[0] ? `やりとりでは @${partners[0].handle} との返信・引用・メンションが最も多くのインプ(${fmt(partners[0].total)})を生みました。` : '',
+    partners[0] ? `やりとりでは ${partners[0].name ? `${partners[0].name}(@${partners[0].handle})` : '@' + partners[0].handle} との返信・引用・メンションが最も多くのインプ(${fmt(partners[0].total)})を生みました。` : '',
     measures.length ? `期間中の施策: ${measures.map((m) => `${md(m.day)} ${m.text}`).join('、')}。` : '',
   ].filter(Boolean);
 

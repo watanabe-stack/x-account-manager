@@ -59,7 +59,7 @@ export async function reportPptx(r: ReportData): Promise<Buffer> {
   s3.addTable([
     [{ text: 'やりとり相手', options: th }, { text: '回数', options: { ...th, align: 'right' as const } }, { text: '合計インプ', options: { ...th, align: 'right' as const } }],
     ...(r.partners.length ? r.partners : [{ handle: '(期間中の返信・引用・メンションなし)', count: 0, total: 0 }]).map((x) => [
-      { text: x.count ? '@' + x.handle : x.handle }, { text: x.count ? String(x.count) : '', options: { align: 'right' as const } }, { text: x.count ? fmt(x.total) : '', options: { align: 'right' as const, bold: true } },
+      { text: x.count ? ('name' in x && x.name ? `${x.name}\n@${x.handle}` : '@' + x.handle) : x.handle }, { text: x.count ? String(x.count) : '', options: { align: 'right' as const } }, { text: x.count ? fmt(x.total) : '', options: { align: 'right' as const, bold: true } },
     ]),
   ], { x: 8.4, y: 1.3, w: 4.4, colW: [2.4, 0.8, 1.2], fontFace: FONT, fontSize: 11, color: INK, border: { type: 'solid', color: 'DDE1E7', pt: 0.5 } });
 

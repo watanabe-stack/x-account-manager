@@ -76,24 +76,8 @@ export async function collect(log: (s: string) => void = console.log) {
       }
     }
 
-    // 3. やりとり相手のフォロワー数(7日以上更新していない相手を最大100人)
-    const partners = await db<{ handle: string }[]>`
-      with p as (
-        select reply_to as handle from posts where reply_to is not null and created_at > now() - interval '30 days'
-        union select quote_of from posts where quote_of is not null and created_at > now() - interval '30 days'
-        union select unnest(mentions) from posts where created_at > now() - interval '30 days'
-      )
-      select p.handle from p left join x_users u on u.handle = p.handle
-      where u.handle is null or u.updated_at < now() - interval '7 days'
-      limit 100`;
-    if (partners.length) {
-      for (const u of await lookupUsers(partners.map((p) => p.handle))) {
-        await db`
-          insert into x_users (handle, x_user_id, followers, updated_at)
-          values (${u.username.toLowerCase()}, ${u.id}, ${u.public_metrics?.followers_count ?? null}, now())
-          on conflict (handle) do update set followers = excluded.followers, updated_at = now()`;
-      }
-    }
+    // 3. やりとり相手の表示名とフォロワー数(未取得か、7日以上更新していない相手を最大100人)
+    await refreshPartners(true);
 
     // 4. キーワード・口コミ(管理アカウントのみ)
     const max = Number(process.env.KEYWORD_MAX_PER_DAY || 30);
@@ -139,6 +123,12 @@ export async function collectHourly(log: (s: string) => void = console.log) {
   usage.userReads = 0;
   const [run] = await db`insert into collect_runs default values returning id`;
   const errors: string[] = [];
+  // やりとり相手で表示名がまだの人(最大100人、1人約1.5円)
+  try {
+    await refreshPartners(false);
+  } catch (e) {
+    errors.push(`やりとり相手: ${(e as Error).message}`);
+  }
   // 登録したばかりで番号・表示名がまだのアカウントだけ、プロフィールを取る
   const fresh = await db<{ id: number; handle: string; x_user_id: string | null }[]>`
     select id, handle, x_user_id from accounts where x_user_id is null or name is null order by id`;
@@ -210,3 +200,36 @@ export async function refreshProfiles(
   return users;
 }
 const log0 = (s: string) => console.log(s);
+
+/** やりとり相手の表示名・フォロワー数を取る。stale=true なら7日以上前の情報も取り直す */
+export async function refreshPartners(stale: boolean) {
+  const db = sql();
+  const partners = await db<{ handle: string }[]>`
+    with p as (
+      select reply_to as handle from posts where reply_to is not null and created_at > now() - interval '30 days'
+      union select quote_of from posts where quote_of is not null and created_at > now() - interval '30 days'
+      union select unnest(mentions) from posts where created_at > now() - interval '30 days'
+    )
+    select p.handle from p
+    left join x_users u on u.handle = p.handle
+    left join accounts a on a.handle = p.handle
+    where a.id is null and (u.handle is null or u.name is null ${stale ? db`or u.updated_at < now() - interval '7 days'` : db``})
+    limit 100`;
+  if (!partners.length) return 0;
+  const users = await lookupUsers(partners.map((p) => p.handle));
+  for (const u of users) {
+    await db`
+      insert into x_users (handle, x_user_id, name, followers, updated_at)
+      values (${u.username.toLowerCase()}, ${u.id}, ${u.name}, ${u.public_metrics?.followers_count ?? null}, now())
+      on conflict (handle) do update set name = excluded.name, followers = excluded.followers, x_user_id = excluded.x_user_id, updated_at = now()`;
+  }
+  // 見つからなかった相手(凍結・削除など)は、毎時取りに行かないよう印を付ける
+  const found = new Set(users.map((u) => u.username.toLowerCase()));
+  for (const p of partners) {
+    if (!found.has(p.handle)) {
+      await db`insert into x_users (handle, name, updated_at) values (${p.handle}, '', now())
+        on conflict (handle) do update set name = coalesce(nullif(x_users.name, ''), ''), updated_at = now()`;
+    }
+  }
+  return users.length;
+}

@@ -86,7 +86,7 @@ export function ReportPdf({ r }: { r: ReportData }) {
             {r.partners.length === 0 && <Text style={s.sub}>期間中の返信・引用・メンションはありません</Text>}
             {r.partners.map((p) => (
               <View key={p.handle} style={s.row}>
-                <Text style={{ flex: 1 }}>@{p.handle}</Text>
+                <Text style={{ flex: 1 }}>{p.name ? `${p.name} @${p.handle}` : '@' + p.handle}</Text>
                 <Text style={{ width: 40, textAlign: 'right', color: MUTED }}>{p.count}回</Text>
                 <Text style={{ width: 54, textAlign: 'right', fontWeight: 700 }}>{fmt(p.total)}</Text>
               </View>
