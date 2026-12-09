@@ -32,9 +32,9 @@ export function Sidebar({ accounts }: { accounts: A[] }) {
         全アカウント
       </Link>
       <div className="group">管理アカウント({own.length})</div>
-      {own.map(item)}
+      {own.length ? own.map(item) : <Link href="/settings" className="add">＋ 管理アカウントを登録</Link>}
       <div className="group">競合・ベンチマーク(観測のみ)</div>
-      {comps.map(item)}
+      {comps.length ? comps.map(item) : <Link href="/settings" className="add">＋ 競合を登録</Link>}
       <Link href="/settings" className={path === '/settings' ? 'on' : ''} style={{ marginTop: 12, color: 'var(--muted)' }}>
         アカウントの登録・削除
       </Link>

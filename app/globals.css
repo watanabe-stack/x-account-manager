@@ -122,3 +122,5 @@ details.tools summary { cursor: pointer; color: var(--muted); padding: 4px 0; }
 .loading { display: flex; align-items: center; gap: 10px; padding: 40px 8px; color: var(--muted); font-size: 14px; }
 .spinner { width: 18px; height: 18px; border: 2px solid var(--line); border-top-color: var(--accent); border-radius: 50%; animation: spin .8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
+.side .group { pointer-events: none; text-transform: none; letter-spacing: .02em; }
+.side a.add { color: var(--accent); font-size: 12.5px; min-height: 36px; padding: 8px 10px; }
