@@ -1,8 +1,12 @@
 import Link from 'next/link';
 import { alerts, listAccounts } from '@/lib/queries';
 import { fmt, pct, signedPct } from '@/lib/format';
+import { collectNowAction } from './actions';
+import { CollectButton } from './components/collect-button';
 
 export const dynamic = 'force-dynamic';
+// 「今すぐ収集」は時間がかかるので長めに待つ
+export const maxDuration = 300;
 
 const ALERT_CHIP: Record<string, [string, string]> = {
   surge: ['急伸', 'mention'],
@@ -10,7 +14,8 @@ const ALERT_CHIP: Record<string, [string, string]> = {
   negative: ['否定的な口コミ', 'negative'],
 };
 
-export default async function Home() {
+export default async function Home({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
+  const sp = await searchParams;
   const [accounts, notes] = await Promise.all([listAccounts(), alerts()]);
   const own = accounts.filter((a) => !a.is_competitor);
   const total = own.reduce((s, a) => s + a.imp30, 0);
@@ -19,7 +24,11 @@ export default async function Home() {
       <div className="title">
         <h2>全アカウント</h2>
         <span>合計インプ(30日・管理アカウント) {fmt(total)}</span>
+        <form action={collectNowAction} style={{ marginLeft: 'auto' }}>
+          <CollectButton />
+        </form>
       </div>
+      {sp.collected && <div className={`cs ${sp.collected.startsWith('収集しました') ? 'good' : 'bad'}`} role="status" style={{ marginBottom: 12 }}>{sp.collected}</div>}
       {notes.length > 0 && (
         <section className="card alerts" aria-label="お知らせ">
           <div className="ct">お知らせ({notes.length})</div>

@@ -2,8 +2,8 @@
 import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 import * as q from '@/lib/queries';
-import { sql } from '@/lib/db';
-import { refreshProfiles } from '@/lib/collect';
+import { sql, ensureSchema } from '@/lib/db';
+import { refreshProfiles, collectHourly } from '@/lib/collect';
 import { parseRecipients } from '@/lib/mail';
 import { sendReport } from '@/lib/deliver';
 import { setConfig } from '@/lib/config';
@@ -150,4 +150,18 @@ export async function disableHourlyAction() {
     await disableHourly();
   } catch {}
   redirect('/setup?hourly=off');
+}
+
+/** 画面の「今すぐ収集」: 1時間ごとの収集と同じ処理(表示名の取得、未取り込みのアカウントは過去30日分)をすぐ実行 */
+export async function collectNowAction() {
+  let msg: string;
+  try {
+    await ensureSchema();
+    const r = await collectHourly();
+    msg = `収集しました(投稿 ${r.posts} 件)` + (r.errors.length ? ` / 注意: ${r.errors.slice(0, 3).join(' / ')}` : '');
+  } catch (e) {
+    msg = `収集できませんでした: ${String((e as Error).message ?? e).slice(0, 200)}`;
+  }
+  revalidatePath('/', 'layout');
+  redirect(`/?collected=${encodeURIComponent(msg)}`);
 }
