@@ -17,10 +17,11 @@ const cleanHandle = (s: FormDataEntryValue | null) =>
     .toLowerCase();
 
 export async function addAccountAction(form: FormData) {
-  const handle = cleanHandle(form.get('handle'));
-  if (!/^[a-z0-9_]{1,15}$/.test(handle)) return;
-  await q.addAccount(handle, form.get('competitor') === '1');
+  // 1行に1つ(またはスペース・カンマ区切り)で、@名やURLをまとめて登録できる
+  const items = String(form.get('handle') ?? '').split(/[\s,、]+/).map(cleanHandle).filter((h) => /^[a-z0-9_]{1,15}$/.test(h));
+  for (const h of new Set(items)) await q.addAccount(h, form.get('competitor') === '1');
   revalidatePath('/', 'layout');
+  redirect(`/settings?added=${items.length}`);
 }
 
 export async function deleteAccountAction(form: FormData) {

@@ -11,11 +11,12 @@ export default async function Settings({ searchParams }: { searchParams: Promise
       <div className="title"><h2>アカウントの登録・削除</h2></div>
       <section className="card">
         <div className="ct">アカウントを登録</div>
-        <div className="cs">公開アカウントの@名かURLを入れてください。翌朝の収集から記録が始まります(初回は過去30日分の投稿を取得)</div>
+        <div className="cs">公開アカウントの@名かURLを入れてください。1行に1つずつ、まとめて貼り付けても登録できます。翌朝の収集から記録が始まります(初回は過去30日分の投稿を取得)</div>
+        {sp.added && <div className="cs good" role="status">{sp.added} 件を登録しました</div>}
         <form action={addAccountAction} className="form pad">
           <label style={{ flex: '1 1 220px' }}>
             @名またはURL
-            <input className="input" name="handle" placeholder="@example" required />
+            <textarea className="input" name="handle" rows={4} placeholder={'@example\nhttps://x.com/example2'} required style={{ resize: 'vertical' }} />
           </label>
           <label>
             種類
