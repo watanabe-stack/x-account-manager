@@ -53,8 +53,36 @@ create table if not exists post_metrics (
   primary key (post_id, captured_at)
 );
 
-create or replace view post_latest as
-  select distinct on (post_id) * from post_metrics order by post_id, captured_at desc;
+-- 各投稿の最新の数字(以前はビューで毎回全件から計算していたが、データが増えると遅くなるので表に持つ)
+do $$ begin
+  if exists (select 1 from pg_views where schemaname = 'public' and viewname = 'post_latest') then
+    drop view post_latest;
+  end if;
+end $$;
+create table if not exists post_latest (
+  post_id     text primary key references posts(id) on delete cascade,
+  captured_at timestamptz not null,
+  impressions int not null default 0,
+  likes       int not null default 0,
+  reposts     int not null default 0,
+  replies     int not null default 0,
+  quotes      int not null default 0,
+  bookmarks   int not null default 0
+);
+create or replace function post_latest_sync() returns trigger language plpgsql as $$
+begin
+  insert into post_latest values (new.post_id, new.captured_at, new.impressions, new.likes, new.reposts, new.replies, new.quotes, new.bookmarks)
+  on conflict (post_id) do update set captured_at = excluded.captured_at, impressions = excluded.impressions, likes = excluded.likes,
+    reposts = excluded.reposts, replies = excluded.replies, quotes = excluded.quotes, bookmarks = excluded.bookmarks
+  where post_latest.captured_at <= excluded.captured_at;
+  return null;
+end $$;
+create or replace trigger post_metrics_latest after insert on post_metrics for each row execute function post_latest_sync();
+-- 切り替え時に一度だけ、これまでの記録から作る
+insert into post_latest
+  select distinct on (post_id) post_id, captured_at, impressions, likes, reposts, replies, quotes, bookmarks
+  from post_metrics where not exists (select 1 from post_latest) order by post_id, captured_at desc
+  on conflict (post_id) do nothing;
 
 -- やりとり相手のプロフィール(フォロワー数)キャッシュ
 create table if not exists x_users (
@@ -134,3 +162,10 @@ alter table accounts add column if not exists backfilled_at timestamptz;
 
 -- やりとり相手の表示名(誰かすぐわかるように)
 alter table x_users add column if not exists name text;
+
+-- 安全対策: Supabaseが自動で用意する外部向けAPIから表を読めないようにする(アプリ自身は所有者として接続するので影響なし)
+do $$ declare t text; begin
+  for t in select tablename from pg_tables where schemaname = 'public' loop
+    execute format('alter table public.%I enable row level security', t);
+  end loop;
+end $$;
