@@ -203,6 +203,16 @@ export async function monthUsage() {
   return { posts, users, usd: posts * 0.005 + users * 0.01 };
 }
 
+/** 日別のAPI利用(日本時間、直近14日)。収集の記録からの目安 */
+export async function dailyUsage() {
+  const rows = await sql()<{ day: string; posts: number; users: number; runs: number }[]>`
+    select to_char(started_at at time zone 'Asia/Tokyo', 'MM/DD') as day,
+      coalesce(sum(post_reads), 0)::int as posts, coalesce(sum(user_reads), 0)::int as users, count(*)::int as runs
+    from collect_runs where started_at > now() - interval '14 days'
+    group by 1 order by 1 desc`;
+  return rows.map((r) => ({ ...r, usd: r.posts * 0.005 + r.users * 0.01 }));
+}
+
 export type Alert = { kind: 'surge' | 'drop' | 'negative'; handle: string; name: string; text: string; tab: string };
 
 /** お知らせ: 急伸した投稿、7日インプの大幅減、否定的な口コミの増加 */

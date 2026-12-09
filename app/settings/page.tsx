@@ -1,11 +1,11 @@
-import { getBrand, listAccounts, monthUsage } from '@/lib/queries';
+import { dailyUsage, getBrand, listAccounts, monthUsage } from '@/lib/queries';
 import { addAccountAction, deleteAccountAction, saveBrandAction } from '../actions';
 
 export const dynamic = 'force-dynamic';
 
 export default async function Settings({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   const sp = await searchParams;
-  const [accounts, use, brand] = await Promise.all([listAccounts(), monthUsage(), getBrand()]);
+  const [accounts, use, brand, daily] = await Promise.all([listAccounts(), monthUsage(), getBrand(), dailyUsage()]);
   return (
     <>
       <div className="title"><h2>アカウントの登録・削除</h2></div>
@@ -67,12 +67,30 @@ export default async function Settings({ searchParams }: { searchParams: Promise
       </section>
       <section className="card">
         <div className="ct">今月のAPI利用(概算)</div>
-        <div className="cs">X Developer Console の請求額が正確な値です。ここは収集の記録からの目安です</div>
+        <div className="cs">X Developer Console の請求額が正確な値です。ここは収集の記録からの目安です(同じ投稿を同じ日に何度取っても、Xの請求は1回分のため、実際はこれより安くなることがあります)</div>
         <div className="stats">
           <div className="stat"><div className="l">投稿の取得</div><div className="v">{use.posts.toLocaleString('ja-JP')} 件</div></div>
           <div className="stat"><div className="l">ユーザーの取得</div><div className="v">{use.users.toLocaleString('ja-JP')} 件</div></div>
           <div className="stat"><div className="l">概算</div><div className="v">${use.usd.toFixed(2)}</div></div>
         </div>
+        <div className="ct" style={{ paddingTop: 8 }}>日別(直近14日)</div>
+        {daily.length === 0 ? <div className="empty">まだ収集の記録がありません</div> : (
+          <table>
+            <thead><tr><th>日付</th><th className="n">投稿の取得</th><th className="n">ユーザーの取得</th><th className="n">収集回数</th><th className="n">概算(ドル)</th><th className="n">概算(円・1ドル155円)</th></tr></thead>
+            <tbody>
+              {daily.map((d) => (
+                <tr key={d.day}>
+                  <td>{d.day}</td>
+                  <td className="n">{d.posts.toLocaleString('ja-JP')}</td>
+                  <td className="n">{d.users.toLocaleString('ja-JP')}</td>
+                  <td className="n">{d.runs}</td>
+                  <td className="n">${d.usd.toFixed(2)}</td>
+                  <td className="n">{Math.round(d.usd * 155).toLocaleString('ja-JP')}円</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
       </section>
     </>
   );
