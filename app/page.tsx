@@ -21,15 +21,16 @@ export default async function Home() {
         <span>合計インプ(30日・管理アカウント) {fmt(total)}</span>
       </div>
       {notes.length > 0 && (
-        <div className="alerts" aria-label="お知らせ">
-          {notes.map((n, i) => (
-            <Link key={i} className="alert" href={`/accounts/${n.handle}?tab=${n.tab}`}>
-              <span className={`chip ${ALERT_CHIP[n.kind][1]}`}>{ALERT_CHIP[n.kind][0]}</span>
-              <b style={{ fontWeight: 500 }}>{n.name}</b>
-              <span>{n.text}</span>
-            </Link>
-          ))}
-        </div>
+        <section className="card alerts" aria-label="お知らせ">
+          <div className="ct">お知らせ({notes.length})</div>
+          {notes.slice(0, 3).map((n, i) => <AlertRow key={i} n={n} />)}
+          {notes.length > 3 && (
+            <details>
+              <summary>ほか {notes.length - 3} 件を見る</summary>
+              {notes.slice(3).map((n, i) => <AlertRow key={i} n={n} />)}
+            </details>
+          )}
+        </section>
       )}
       <section className="card">
         <div className="ct">アカウント比較(直近30日)</div>
@@ -73,5 +74,15 @@ export default async function Home() {
         )}
       </section>
     </>
+  );
+}
+
+function AlertRow({ n }: { n: Awaited<ReturnType<typeof alerts>>[number] }) {
+  return (
+    <Link className="alert" href={`/accounts/${n.handle}?tab=${n.tab}`}>
+      <span className={`chip ${ALERT_CHIP[n.kind][1]}`}>{ALERT_CHIP[n.kind][0]}</span>
+      <b style={{ fontWeight: 500 }}>{n.name}</b>
+      <span>{n.text}</span>
+    </Link>
   );
 }
