@@ -2,6 +2,7 @@ import { getConfig } from '@/lib/config';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import * as q from '@/lib/queries';
+import { parseRange, PRESETS, rangeQuery, type Range } from '@/lib/range';
 import { fmt, jst, jstDayOffset, KIND_LABEL, pct, signedPct, TAGS } from '@/lib/format';
 import { BarCell, DailyBars, FollowerChart, Heatmap } from '../../components/charts';
 import { PrintButton } from '../../components/print-button';
@@ -24,20 +25,25 @@ export default async function AccountPage({ params, searchParams }: { params: Pr
   if (!a) notFound();
   const tabs = a.is_competitor ? COMP_TABS : OWN_TABS;
   const tab = tabs.some((t) => t[0] === sp.tab) ? sp.tab! : 'posts';
+  const r = parseRange(sp, tab === 'analysis' ? '90' : '30');
+  const rq = rangeQuery(r);
   const all = await q.listAccounts();
   const me = all.find((x) => x.id === a.id)!;
+  const [st, fol] = await Promise.all([q.periodStats(a.id, r), q.followerSeries(a.id, { from: r.from, to: r.to })]);
   const own = all.filter((x) => !x.is_competitor && x.imp30 > 0);
-  const ownAvgImp = own.length ? own.reduce((s, x) => s + x.imp30, 0) / own.length : 0;
   const ownAvgFol = own.length ? own.reduce((s, x) => s + (x.followers ?? 0), 0) / own.length : 0;
-  const delta = me.imp_prev30 ? me.imp30 / me.imp_prev30 - 1 : null;
+  const delta = st.prev_imp ? st.imp / st.prev_imp - 1 : null;
+  const folEnd = fol.at(-1), folStart = fol[0];
+  const folGain = folEnd && folStart && folEnd !== folStart ? folEnd.followers - folStart.followers : null;
 
   const kpis = [
-    { l: 'インプレッション(30日)', v: fmt(me.imp30), n: a.is_competitor && ownAvgImp ? `管理アカウント平均の ${(me.imp30 / ownAvgImp).toFixed(1)}倍` : `前の30日比 ${signedPct(delta)}`, c: a.is_competitor || delta == null ? '' : delta >= 0 ? 'good' : 'bad' },
-    { l: 'インプレッション(7日)', v: fmt(me.imp7), n: '直近1週間', c: '' },
-    { l: 'エンゲージメント率', v: me.imp30 ? pct(me.eng30 / me.imp30) : '-', n: '(いいね+リポスト+返信)÷インプ', c: '' },
-    { l: '投稿数(30日)', v: String(me.posts30), n: me.posts30 ? `平均 ${fmt(me.imp30 / me.posts30)} インプ/投稿` : '', c: '' },
-    { l: 'フォロワー', v: fmt(me.followers), n: a.is_competitor && ownAvgFol ? `管理アカウント平均の ${((me.followers ?? 0) / ownAvgFol).toFixed(1)}倍` : '公開情報', c: '' },
+    { l: `インプレッション(${r.label})`, v: fmt(st.imp), n: `前の同じ期間比 ${signedPct(delta)}`, c: delta == null ? '' : delta >= 0 ? 'good' : 'bad' },
+    { l: 'エンゲージメント率', v: st.imp ? pct(st.eng / st.imp) : '-', n: '(いいね+リポスト+返信)÷インプ', c: '' },
+    { l: `投稿数(${r.label})`, v: String(st.posts), n: st.posts ? `平均 ${fmt(st.imp / st.posts)} インプ/投稿` : `前の期間 ${st.prev_posts} 件`, c: '' },
+    { l: 'フォロワー', v: fmt(me.followers), n: folGain != null ? `期間中 ${folGain >= 0 ? '+' : ''}${fmt(folGain)}` : a.is_competitor && ownAvgFol ? `管理アカウント平均の ${((me.followers ?? 0) / ownAvgFol).toFixed(1)}倍` : '公開情報', c: folGain == null ? '' : folGain >= 0 ? 'good' : 'bad' },
+    { l: 'フォロー', v: fmt(me.following), n: '公開情報', c: '' },
   ];
+  const usesRange = ['posts', 'partners', 'analysis'].includes(tab);
 
   return (
     <>
@@ -46,6 +52,7 @@ export default async function AccountPage({ params, searchParams }: { params: Pr
         <span>@{a.handle}{a.is_competitor ? ' ・ 競合(観測のみ)' : ''}</span>
         <a href={`https://x.com/${a.handle}`} target="_blank" rel="noreferrer" style={{ fontSize: 13 }}>Xで開く</a>
       </div>
+      <PeriodBar handle={a.handle} tab={tab} r={r} />
       <div className="kpis">
         {kpis.map((k) => (
           <div className="kpi" key={k.l}>
@@ -57,16 +64,39 @@ export default async function AccountPage({ params, searchParams }: { params: Pr
       </div>
       <nav className="tabs" aria-label="表示の切り替え">
         {tabs.map(([k, label]) => (
-          <Link key={k} href={`/accounts/${a.handle}?tab=${k}`} className={tab === k ? 'on' : ''}>{label}</Link>
+          <Link key={k} href={`/accounts/${a.handle}?tab=${k}&${rq}`} className={tab === k ? 'on' : ''}>{label}</Link>
         ))}
       </nav>
-      {tab === 'posts' && <PostsTab id={a.id} handle={a.handle} kind={sp.kind ?? null} editable={!a.is_competitor} />}
-      {tab === 'partners' && <PartnersTab id={a.id} />}
-      {tab === 'analysis' && <AnalysisTab id={a.id} />}
+      {!usesRange && <div className="cs" style={{ margin: '-4px 0 8px' }}>このタブは期間の指定とは別に、タブ内の設定で集計します</div>}
+      {tab === 'posts' && <PostsTab id={a.id} handle={a.handle} kind={sp.kind ?? null} editable={!a.is_competitor} r={r} />}
+      {tab === 'partners' && <PartnersTab id={a.id} r={r} />}
+      {tab === 'analysis' && <AnalysisTab id={a.id} r={r} />}
       {tab === 'kw' && <KeywordTab id={a.id} handle={a.handle} />}
       {tab === 'test' && <TestTab id={a.id} handle={a.handle} pivot={sp.pivot} span={Number(sp.span) || 14} />}
       {tab === 'report' && <ReportTab id={a.id} handle={a.handle} name={a.name ?? '@' + a.handle} me={me} sent={sp.sent} />}
     </>
+  );
+}
+
+/** 期間の切り替え(よく使う期間のボタンと、日付を入れる欄) */
+function PeriodBar({ handle, tab, r }: { handle: string; tab: string; r: Range }) {
+  return (
+    <div className="period">
+      <span className="sub">期間</span>
+      <div className="pills">
+        {PRESETS.map(([k, l]) => (
+          <Link key={k} className={`pill ${r.key === k ? 'on' : ''}`} href={`/accounts/${handle}?tab=${tab}&range=${k}`}>{l}</Link>
+        ))}
+      </div>
+      <form method="get" className="period-custom">
+        <input type="hidden" name="tab" value={tab} />
+        <input className="input" type="date" name="from" defaultValue={r.from} aria-label="開始日" />
+        <span>〜</span>
+        <input className="input" type="date" name="to" defaultValue={r.to} aria-label="終了日" />
+        <button className={`btn ${r.key === 'custom' ? '' : 'ghost'}`}>この期間で見る</button>
+      </form>
+      <span className="sub">{r.from.replaceAll('-', '/')} 〜 {r.to.replaceAll('-', '/')}({r.days}日間・比較は直前の{r.days}日間)</span>
+    </div>
   );
 }
 
@@ -82,17 +112,17 @@ function MediaThumb({ media }: { media: q.PostRow['media'] }) {
   );
 }
 
-async function PostsTab({ id, handle, kind, editable }: { id: number; handle: string; kind: string | null; editable: boolean }) {
-  const posts = await q.listPosts(id, kind && KIND_LABEL[kind] ? kind : null);
+async function PostsTab({ id, handle, kind, editable, r }: { id: number; handle: string; kind: string | null; editable: boolean; r: Range }) {
+  const posts = await q.listPosts(id, kind && KIND_LABEL[kind] ? kind : null, r, 500);
   const filters = [[null, 'すべて'], ['post', '通常'], ['reply', '返信'], ['quote', '引用'], ['mention', 'メンション']] as const;
   return (
     <section className="card">
       <div className="pills" style={{ padding: '12px 16px' }}>
         {filters.map(([k, l]) => (
-          <Link key={l} className={`pill ${kind === k || (!kind && !k) ? 'on' : ''}`} href={`/accounts/${handle}?tab=posts${k ? '&kind=' + k : ''}`}>{l}</Link>
+          <Link key={l} className={`pill ${kind === k || (!kind && !k) ? 'on' : ''}`} href={`/accounts/${handle}?tab=posts&${rangeQuery(r)}${k ? '&kind=' + k : ''}`}>{l}</Link>
         ))}
       </div>
-      {posts.length === 0 ? <div className="empty">直近30日の投稿はまだありません。</div> : (
+      {posts.length === 0 ? <div className="empty">この期間の投稿はありません。</div> : (
         <div className="scroll">
           <table>
             <thead><tr><th>日時</th><th>種類</th><th>投稿内容</th><th>タグ</th><th className="n">インプ</th><th className="n">エンゲージ率</th><th className="n">いいね</th><th className="n">リポスト</th><th className="n">返信</th></tr></thead>
@@ -135,14 +165,14 @@ async function PostsTab({ id, handle, kind, editable }: { id: number; handle: st
   );
 }
 
-async function PartnersTab({ id }: { id: number }) {
-  const rows = await q.listPartners(id);
+async function PartnersTab({ id, r }: { id: number; r: Range }) {
+  const rows = await q.listPartners(id, r);
   const max = rows[0]?.total ?? 1;
   return (
     <section className="card">
-      <div className="ct">誰とのやりとりでインプが多かったか(直近30日)</div>
+      <div className="ct">誰とのやりとりでインプが多かったか({r.label})</div>
       <div className="cs">返信・引用・メンション投稿を相手ごとに合計。相手のフォロワー数も並べ、付き合うべき相手を探す</div>
-      {rows.length === 0 ? <div className="empty">直近30日に返信・引用・メンションした投稿がありません。</div> : (
+      {rows.length === 0 ? <div className="empty">この期間に返信・引用・メンションした投稿がありません。</div> : (
         <div className="scroll">
           <table>
             <thead><tr><th>順位</th><th>相手</th><th>内訳</th><th className="n">回数</th><th>合計インプ</th><th className="n">平均インプ/回</th><th className="n">相手のフォロワー</th></tr></thead>
@@ -197,8 +227,8 @@ function GroupTable({ rows }: { rows: Group[] }) {
   );
 }
 
-async function AnalysisTab({ id }: { id: number }) {
-  const [posts, fol, measures, speed] = await Promise.all([q.listPosts(id, null, 90, 2000), q.followerSeries(id, 90), q.listMeasures(id), q.speedStats(id)]);
+async function AnalysisTab({ id, r }: { id: number; r: Range }) {
+  const [posts, fol, measures, speed] = await Promise.all([q.listPosts(id, null, r, 5000), q.followerSeries(id, r), q.listMeasures(id), q.speedStats(id)]);
   // 曜日(月=0)×3時間ごと
   const buckets = new Map<string, { sum: number; n: number }>();
   for (const p of posts) {
@@ -222,16 +252,16 @@ async function AnalysisTab({ id }: { id: number }) {
     ['101字以上', (p) => p.char_len > 100],
   ]);
   const tags = groupRows(posts, [...TAGS.map((t) => [t, (p: q.PostRow) => p.tag === t] as [string, (p: q.PostRow) => boolean]), ['タグなし', (p) => !p.tag]]);
-  const last = fol.at(-1)?.followers, first30 = fol.find((f) => f.day >= jstDayOffset(-30))?.followers;
+  const last = fol.at(-1)?.followers, first30 = fol[0]?.followers;
   return (
     <div className="grid2">
       <section className="card" style={{ gridColumn: '1 / -1' }}>
         <div className="ct">フォロワー推移</div>
-        <div className="cs">点線は施策ログの日付。下の緑の棒は日ごとの増加数{last != null && first30 != null ? ` ・ 30日の増減 ${last - first30 >= 0 ? '+' : ''}${fmt(last - first30)}` : ''}</div>
+        <div className="cs">点線は施策ログの日付。下の緑の棒は日ごとの増加数{last != null && first30 != null ? ` ・ 期間中の増減 ${last - first30 >= 0 ? '+' : ''}${fmt(last - first30)}` : ''}</div>
         <div className="pad"><FollowerChart series={fol} marks={measures} /></div>
       </section>
       <section className="card">
-        <div className="ct">曜日×時間帯の平均インプ(90日)</div>
+        <div className="ct">曜日×時間帯の平均インプ({r.label})</div>
         <div className="cs">濃いほど伸びやすい時間帯{best ? `。最も高いのは ${days[best.dow]}曜 ${best.slot * 3}〜${best.slot * 3 + 3}時` : ''}</div>
         <Heatmap cells={cells} />
       </section>
@@ -246,12 +276,12 @@ async function AnalysisTab({ id }: { id: number }) {
         {!speed?.nh && <div className="cs">1時間後の値は、1時間ごとの収集が動き始めると表示されます</div>}
       </section>
       <section className="card">
-        <div className="ct">投稿の要素別(90日)</div>
+        <div className="ct">投稿の要素別({r.label})</div>
         <div className="cs">どんな投稿が伸びるか。棒は平均インプ</div>
         <GroupTable rows={elements} />
       </section>
       <section className="card">
-        <div className="ct">タグ別の比較(90日)</div>
+        <div className="ct">タグ別の比較({r.label})</div>
         <div className="cs">投稿一覧で付けたタグごとの成績</div>
         <GroupTable rows={tags} />
       </section>

@@ -13,7 +13,16 @@ export type AccountRow = {
   posts30: number;
   eng30: number;
   followers: number | null;
+  following: number | null;
 };
+
+/** 「直近N日」か「日付の範囲(日本時間、両端を含む)」の条件 */
+function inDays(days: number | { from: string; to: string }) {
+  const db = sql();
+  return typeof days === 'number'
+    ? db`p.created_at > now() - ${days + ' days'}::interval`
+    : db`(p.created_at at time zone 'Asia/Tokyo')::date between ${days.from}::date and ${days.to}::date`;
+}
 
 export async function listAccounts(): Promise<AccountRow[]> {
   const db = sql();
@@ -24,7 +33,8 @@ export async function listAccounts(): Promise<AccountRow[]> {
       coalesce(sum(m.impressions) filter (where p.created_at <= now() - interval '30 days' and p.created_at > now() - interval '60 days'), 0)::int as imp_prev30,
       count(p.id) filter (where p.created_at > now() - interval '30 days')::int as posts30,
       coalesce(sum(m.likes + m.reposts + m.replies) filter (where p.created_at > now() - interval '30 days'), 0)::int as eng30,
-      (select followers from follower_snapshots f where f.account_id = a.id order by day desc limit 1) as followers
+      (select followers from follower_snapshots f where f.account_id = a.id order by day desc limit 1) as followers,
+      (select following from follower_snapshots f where f.account_id = a.id order by day desc limit 1) as following
     from accounts a
     left join posts p on p.account_id = a.id and p.created_at > now() - interval '60 days'
     left join post_latest m on m.post_id = p.id
@@ -60,14 +70,14 @@ export type PostRow = {
   quotes: number;
 };
 
-export async function listPosts(accountId: number, kind: string | null, days = 30, limit = 200): Promise<PostRow[]> {
+export async function listPosts(accountId: number, kind: string | null, days: number | { from: string; to: string } = 30, limit = 200): Promise<PostRow[]> {
   const db = sql();
   return db<PostRow[]>`
     select p.id, p.created_at, p.text, p.kind, p.reply_to, p.quote_of, p.mentions, p.media, p.has_url, p.hashtags,
       p.char_len, p.tag, coalesce(m.impressions, 0) as impressions, coalesce(m.likes, 0) as likes,
       coalesce(m.reposts, 0) as reposts, coalesce(m.replies, 0) as replies, coalesce(m.quotes, 0) as quotes
     from posts p left join post_latest m on m.post_id = p.id
-    where p.account_id = ${accountId} and p.created_at > now() - ${days + ' days'}::interval
+    where p.account_id = ${accountId} and ${inDays(days)}
       ${kind ? db`and p.kind = ${kind}` : db``}
     order by p.created_at desc
     limit ${limit}`;
@@ -89,13 +99,13 @@ export type PartnerRow = {
 };
 
 /** 誰とのやりとりでインプが多かったか: 返信先・引用元・メンション相手ごとに合計 */
-export async function listPartners(accountId: number, days = 30): Promise<PartnerRow[]> {
+export async function listPartners(accountId: number, days: number | { from: string; to: string } = 30): Promise<PartnerRow[]> {
   const db = sql();
   return db<PartnerRow[]>`
     with p as (
       select p.id, p.reply_to, p.quote_of, p.mentions, coalesce(m.impressions, 0) as imp
       from posts p left join post_latest m on m.post_id = p.id
-      where p.account_id = ${accountId} and p.created_at > now() - ${days + ' days'}::interval
+      where p.account_id = ${accountId} and ${inDays(days)}
     ), pairs as (
       select reply_to as handle, 'reply' as how, imp from p where reply_to is not null
       union all select quote_of, 'quote', imp from p where quote_of is not null
@@ -114,11 +124,27 @@ export async function listPartners(accountId: number, days = 30): Promise<Partne
     limit 30`;
 }
 
-export async function followerSeries(accountId: number, days = 90) {
-  return sql()<{ day: string; followers: number }[]>`
-    select to_char(day, 'YYYY-MM-DD') as day, followers from follower_snapshots
-    where account_id = ${accountId} and day > current_date - ${days}::int
+export async function followerSeries(accountId: number, days: number | { from: string; to: string } = 90) {
+  const db = sql();
+  return db<{ day: string; followers: number; following: number | null }[]>`
+    select to_char(day, 'YYYY-MM-DD') as day, followers, following from follower_snapshots
+    where account_id = ${accountId} and ${typeof days === 'number' ? db`day > current_date - ${days}::int` : db`day between ${days.from}::date and ${days.to}::date`}
     order by day`;
+}
+
+/** 期間内(と、同じ長さの直前の期間)の合計。投稿日ベース、日本時間 */
+export async function periodStats(accountId: number, r: { from: string; to: string; prevFrom: string; prevTo: string }) {
+  const [x] = await sql()<{ imp: number; eng: number; posts: number; prev_imp: number; prev_posts: number }[]>`
+    select
+      coalesce(sum(m.impressions) filter (where d between ${r.from}::date and ${r.to}::date), 0)::int as imp,
+      coalesce(sum(m.likes + m.reposts + m.replies) filter (where d between ${r.from}::date and ${r.to}::date), 0)::int as eng,
+      count(*) filter (where d between ${r.from}::date and ${r.to}::date)::int as posts,
+      coalesce(sum(m.impressions) filter (where d between ${r.prevFrom}::date and ${r.prevTo}::date), 0)::int as prev_imp,
+      count(*) filter (where d between ${r.prevFrom}::date and ${r.prevTo}::date)::int as prev_posts
+    from (select p.id, (p.created_at at time zone 'Asia/Tokyo')::date as d from posts p
+          where p.account_id = ${accountId} and (p.created_at at time zone 'Asia/Tokyo')::date between ${r.prevFrom}::date and ${r.to}::date) p
+    left join post_latest m on m.post_id = p.id`;
+  return x ?? { imp: 0, eng: 0, posts: 0, prev_imp: 0, prev_posts: 0 };
 }
 
 /** 日別の集計(投稿日ベース、日本時間) */

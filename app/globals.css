@@ -124,3 +124,7 @@ details.tools summary { cursor: pointer; color: var(--muted); padding: 4px 0; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .side .group { pointer-events: none; text-transform: none; letter-spacing: .02em; }
 .side a.add { color: var(--accent); font-size: 12.5px; min-height: 36px; padding: 8px 10px; }
+.period { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0 0 12px; }
+.period-custom { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.period-custom .input { width: auto; min-height: 36px; padding: 4px 8px; }
+.period-custom .btn { min-height: 36px; padding: 0 12px; }

@@ -54,7 +54,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<Rec
               <thead>
                 <tr>
                   <th>アカウント</th><th className="n">インプ(7日)</th><th className="n">インプ(30日)</th><th className="n">前の30日比</th>
-                  <th className="n">投稿数</th><th className="n">平均インプ/投稿</th><th className="n">エンゲージ率</th><th className="n">フォロワー</th>
+                  <th className="n">投稿数</th><th className="n">平均インプ/投稿</th><th className="n">エンゲージ率</th><th className="n">フォロワー</th><th className="n">フォロー</th>
                 </tr>
               </thead>
               <tbody>
@@ -74,6 +74,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<Rec
                       <td className="n">{a.posts30 ? fmt(a.imp30 / a.posts30) : '-'}</td>
                       <td className="n">{a.imp30 ? pct(a.eng30 / a.imp30) : '-'}</td>
                       <td className="n">{fmt(a.followers)}</td>
+                      <td className="n">{fmt(a.following)}</td>
                     </tr>
                   );
                 })}
