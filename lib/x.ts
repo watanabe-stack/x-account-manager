@@ -1,3 +1,4 @@
+import { getConfig } from './config';
 // X API v2 の薄いクライアント。公開情報のみ(アプリのBearer Token)で使う。
 // 料金(2026年12月時点、従量課金): 投稿1件 $0.005、ユーザー1件 $0.010。
 // 同じ投稿を同じUTC日に何度取っても課金は1回。
@@ -133,8 +134,8 @@ export function parsePage(page: XPage, ownHandle?: string): ParsedPost[] {
 export const usage = { postReads: 0, userReads: 0 };
 
 async function get(path: string, params: Record<string, string>): Promise<XPage & { data?: any }> {
-  const token = process.env.X_BEARER_TOKEN;
-  if (!token) throw new Error('X_BEARER_TOKEN が設定されていません');
+  const token = await getConfig('X_BEARER_TOKEN');
+  if (!token) throw new Error('Xのトークンが設定されていません(初期設定の画面で入れてください)');
   const url = `${API}${path}?${new URLSearchParams(params)}`;
   for (let attempt = 0; attempt < 3; attempt++) {
     const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });

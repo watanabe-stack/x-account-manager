@@ -4,6 +4,9 @@ import { redirect } from 'next/navigation';
 import * as q from '@/lib/queries';
 import { parseRecipients } from '@/lib/mail';
 import { sendReport } from '@/lib/deliver';
+import { setConfig } from '@/lib/config';
+import { checkXToken, enableHourly, disableHourly, appUrl } from '@/lib/setup';
+import { headers } from 'next/headers';
 
 const cleanHandle = (s: FormDataEntryValue | null) =>
   String(s ?? '')
@@ -100,4 +103,40 @@ export async function saveBrandAction(form: FormData) {
   }
   await q.saveBrand(company, logo);
   redirect('/settings?saved=1');
+}
+
+// ---- 初期設定 ----
+
+export async function saveXTokenAction(form: FormData) {
+  await setConfig('X_BEARER_TOKEN', String(form.get('value') ?? ''));
+  const r = await checkXToken();
+  redirect(`/setup?x=${r.ok ? 'ok' : 'ng'}&msg=${encodeURIComponent(r.message)}`);
+}
+
+export async function saveMailAction(form: FormData) {
+  const key = String(form.get('key') ?? '');
+  const from = String(form.get('from') ?? '');
+  if (key) await setConfig('RESEND_API_KEY', key);
+  if (from) await setConfig('MAIL_FROM', from);
+  redirect('/setup?mail=saved');
+}
+
+export async function enableHourlyAction() {
+  const url = appUrl((await headers()).get('host'));
+  let ok = true, msg = '1時間ごとの収集を登録しました';
+  try {
+    if (!url) throw new Error('公開URLがわかりません');
+    await enableHourly(url);
+  } catch (e) {
+    ok = false;
+    msg = `登録できませんでした: ${String((e as Error).message ?? e).slice(0, 160)}`;
+  }
+  redirect(`/setup?hourly=${ok ? 'ok' : 'ng'}&msg=${encodeURIComponent(msg)}`);
+}
+
+export async function disableHourlyAction() {
+  try {
+    await disableHourly();
+  } catch {}
+  redirect('/setup?hourly=off');
 }

@@ -1,3 +1,4 @@
+import { ensureSchema } from '@/lib/db';
 import { collect } from '@/lib/collect';
 import { deliverDue } from '@/lib/deliver';
 
@@ -10,6 +11,7 @@ export async function GET(req: Request) {
   if (!secret || req.headers.get('authorization') !== `Bearer ${secret}`) {
     return new Response('unauthorized', { status: 401 });
   }
+  await ensureSchema();
   const result = await collect();
   // 収集のあとに、送る日ならレポートを自動配信する
   const mailErrors = await deliverDue();

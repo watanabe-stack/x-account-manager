@@ -23,15 +23,16 @@ npm run dev                 # http://localhost:3000
 npm test                    # X APIの応答の解析と口コミ判定のテスト
 ```
 
-## 本番の準備(Supabase + Vercel)
+## 本番の準備(Vercel + Supabase)
 
-1. **X Developer Console**(https://console.x.com)でアプリを作り、クレジットを購入、月の利用上限を設定。Bearer Token を控える
-2. **Supabase** でプロジェクトを作り、Connection string(Transaction pooler)を控える。手元から `DATABASE_URL=... npm run db:migrate` でテーブルを作る
-3. **Vercel** にこのリポジトリを読み込み、Environment Variables に次を入れる
-   - `DATABASE_URL` / `X_BEARER_TOKEN` / `APP_USER` / `APP_PASSWORD` / `CRON_SECRET`(長いランダム文字列) / `KEYWORD_MAX_PER_DAY`
-   - レポートのメール配信をするなら `RESEND_API_KEY` / `MAIL_FROM`([Resend](https://resend.com)で送信元ドメインを認証)
-4. **1時間ごとの収集**: GitHubのリポジトリの Settings > Secrets and variables > Actions に `APP_URL`(VercelのURL)と `CRON_SECRET` を入れると、`.github/workflows/hourly.yml` が毎時呼び出します
-5. デプロイ後、画面の「アカウントの登録・削除」からアカウントを登録。毎朝6時(日本時間)に自動収集されます
+ターミナル作業はありません。データベースの表は起動時に自動で作られます。
+
+1. **Vercel** の Add New → Project でこのリポジトリを Import。Environment Variables に `APP_PASSWORD`(画面のパスワード)と `CRON_SECRET`(毎朝の自動収集の合言葉、長い英数字)を入れて Deploy。ユーザー名は `admin`(`APP_USER` で変更可)
+2. Vercel のプロジェクト → **Storage** → Supabase を Create → このプロジェクトに Connect → Deployments から Redeploy。接続文字列(`POSTGRES_URL`)は自動で入ります
+3. 公開URLを開き、左下の **初期設定** 画面で X の Bearer Token を貼り付け(保存時に接続確認)。1時間ごとの収集はボタン1つで有効化(Supabaseの予約実行を使用)。メール配信を使うなら Resend のキーと送信元もここで
+4. 「アカウントの登録・削除」でアカウントを登録。毎朝6時(日本時間)に自動収集されます
+
+環境変数 `X_BEARER_TOKEN` / `RESEND_API_KEY` / `MAIL_FROM` を入れた場合は、画面の設定より優先されます。1時間ごとの収集は、GitHub Actions(`.github/workflows/hourly.yml`、Secrets に `APP_URL` と `CRON_SECRET`)でも動かせます。
 
 キーやパスワードは、チャットやメールではなく各サービスの設定画面に直接入れてください。
 

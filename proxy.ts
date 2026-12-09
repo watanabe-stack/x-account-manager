@@ -1,11 +1,18 @@
 // 画面全体をユーザー名とパスワードで保護する(ベーシック認証)。
-// APP_USER / APP_PASSWORD が未設定のときは保護しない(ローカル開発用)。
+// ユーザー名は APP_USER(未設定なら admin)、パスワードは APP_PASSWORD。
+// ローカル開発で APP_PASSWORD がなければ保護しない。公開環境(Vercel)で未設定なら、安全のため画面を開かない。
 import { NextResponse, type NextRequest } from 'next/server';
 
 export function proxy(req: NextRequest) {
-  const user = process.env.APP_USER;
+  const user = process.env.APP_USER || 'admin';
   const pass = process.env.APP_PASSWORD;
-  if (!user || !pass) return NextResponse.next();
+  if (!pass) {
+    if (!process.env.VERCEL) return NextResponse.next();
+    return new NextResponse(
+      'パスワードがまだ設定されていません。Vercel の Settings → Environment Variables で APP_PASSWORD を追加し、Redeploy してください。',
+      { status: 503, headers: { 'Content-Type': 'text/plain; charset=utf-8' } },
+    );
+  }
   const auth = req.headers.get('authorization') ?? '';
   if (auth.startsWith('Basic ')) {
     const [u, ...rest] = atob(auth.slice(6)).split(':');

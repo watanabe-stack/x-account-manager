@@ -1,7 +1,8 @@
+import { getConfig } from './config';
 // メール送信(Resend)。RESEND_API_KEY と MAIL_FROM が必要。
 export async function sendMail(opts: { to: string[]; subject: string; text: string; attachment: { filename: string; content: Buffer } }) {
-  const key = process.env.RESEND_API_KEY, from = process.env.MAIL_FROM;
-  if (!key || !from) throw new Error('RESEND_API_KEY / MAIL_FROM が設定されていません');
+  const [key, from] = await Promise.all([getConfig('RESEND_API_KEY'), getConfig('MAIL_FROM')]);
+  if (!key || !from) throw new Error('メール送信の設定(Resendのキーと送信元)がまだです。初期設定の画面で入れてください');
   const res = await fetch(process.env.RESEND_API_URL || 'https://api.resend.com/emails', {
     method: 'POST',
     headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },

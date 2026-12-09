@@ -1,3 +1,4 @@
+import { ensureSchema } from '@/lib/db';
 import { collectHourly } from '@/lib/collect';
 
 export const maxDuration = 120;
@@ -9,5 +10,6 @@ export async function GET(req: Request) {
   if (!secret || req.headers.get('authorization') !== `Bearer ${secret}`) {
     return new Response('unauthorized', { status: 401 });
   }
+  await ensureSchema();
   return Response.json(await collectHourly());
 }

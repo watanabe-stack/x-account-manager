@@ -29,6 +29,9 @@ export function Sidebar({ accounts }: { accounts: A[] }) {
       <Link href="/settings" className={path === '/settings' ? 'on' : ''} style={{ marginTop: 12, color: 'var(--muted)' }}>
         アカウントの登録・削除
       </Link>
+      <Link href="/setup" className={path === '/setup' ? 'on' : ''} style={{ color: 'var(--muted)' }}>
+        初期設定
+      </Link>
     </nav>
   );
 }

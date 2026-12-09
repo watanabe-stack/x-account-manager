@@ -121,3 +121,10 @@ create table if not exists report_subscriptions (
   last_sent_on date,
   last_error   text
 );
+
+-- 画面から入れる設定(XのトークンやResendのキーなど)。環境変数があればそちらを優先する
+create table if not exists app_config (
+  key        text primary key,
+  value      text not null,
+  updated_at timestamptz not null default now()
+);

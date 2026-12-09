@@ -1,3 +1,4 @@
+import { getConfig } from '@/lib/config';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import * as q from '@/lib/queries';
@@ -420,7 +421,7 @@ async function TestTab({ id, handle, pivot: pivotIn, span: spanIn }: { id: numbe
 
 async function ReportTab({ id, handle, name, me, sent }: { id: number; handle: string; name: string; me: q.AccountRow; sent?: string }) {
   const [posts, partners, fol, measures, sub] = await Promise.all([q.listPosts(id, null, 30, 2000), q.listPartners(id), q.followerSeries(id, 31), q.listMeasures(id), q.getSubscription(id)]);
-  const mailReady = !!process.env.RESEND_API_KEY && !!process.env.MAIL_FROM;
+  const mailReady = !!(await getConfig('RESEND_API_KEY')) && !!(await getConfig('MAIL_FROM'));
   const top = [...posts].sort((x, y) => y.impressions - x.impressions).slice(0, 3);
   const delta = me.imp_prev30 ? me.imp30 / me.imp_prev30 - 1 : null;
   const folGain = fol.length > 1 ? fol.at(-1)!.followers - fol[0].followers : null;
@@ -476,7 +477,7 @@ async function ReportTab({ id, handle, name, me, sent }: { id: number; handle: s
     <section className="card">
       <div className="ct">自動配信</div>
       <div className="cs">毎朝の収集のあと、送る日ならクライアントへメールで送ります(毎月1日は先月分、毎週月曜は先週分)</div>
-      {!mailReady && <div className="cs bad">メール送信の設定(RESEND_API_KEY と MAIL_FROM)がまだのため、保存はできますが送信されません</div>}
+      {!mailReady && <div className="cs bad">メール送信の設定がまだのため、保存はできますが送信されません。<Link href="/setup">初期設定</Link>の「メール配信」で設定できます</div>}
       {sent && <div className="cs" role="status">{sent === 'ok' ? <span className="good">テスト送信しました</span> : <span className="bad">テスト送信できませんでした: {sent}</span>}</div>}
       <form action={saveSubscriptionAction} className="form pad" style={{ paddingBottom: 10 }}>
         <input type="hidden" name="handle" value={handle} />
