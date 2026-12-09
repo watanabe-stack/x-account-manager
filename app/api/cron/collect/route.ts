@@ -1,4 +1,5 @@
 import { collect } from '@/lib/collect';
+import { deliverDue } from '@/lib/deliver';
 
 export const maxDuration = 300;
 export const dynamic = 'force-dynamic';
@@ -10,5 +11,7 @@ export async function GET(req: Request) {
     return new Response('unauthorized', { status: 401 });
   }
   const result = await collect();
-  return Response.json(result);
+  // 収集のあとに、送る日ならレポートを自動配信する
+  const mailErrors = await deliverDue();
+  return Response.json({ ...result, mailErrors });
 }

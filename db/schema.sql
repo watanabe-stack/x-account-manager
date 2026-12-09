@@ -102,3 +102,22 @@ create table if not exists collect_runs (
   user_reads  int not null default 0,
   error       text
 );
+
+-- レポートの見た目(1行だけ): 社名とロゴ
+create table if not exists report_settings (
+  id           int primary key default 1 check (id = 1),
+  company_name text,
+  logo         bytea,
+  logo_mime    text
+);
+
+-- アカウントごとの自動配信設定
+create table if not exists report_subscriptions (
+  account_id   int primary key references accounts(id) on delete cascade,
+  recipients   text not null,                  -- カンマ区切りのメールアドレス
+  frequency    text not null default 'monthly', -- monthly(毎月1日) / weekly(毎週月曜)
+  format       text not null default 'pdf',     -- pdf / pptx
+  enabled      boolean not null default true,
+  last_sent_on date,
+  last_error   text
+);

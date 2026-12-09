@@ -132,3 +132,35 @@ export async function collect(log: (s: string) => void = console.log) {
   if (errors.length) log('エラー:\n' + errors.join('\n'));
   return { ...usage, cost, errors };
 }
+
+/**
+ * 1時間ごとの軽い収集: 管理アカウントの直近3時間の投稿だけ取り直す。
+ * 投稿1時間後のインプ(初速)と、急伸アラートを早く出すため。
+ * 同じ投稿は同じUTC日なら何度取っても課金1回なので、費用はほぼ増えない。
+ */
+export async function collectHourly(log: (s: string) => void = console.log) {
+  const db = sql();
+  const now = new Date();
+  usage.postReads = 0;
+  usage.userReads = 0;
+  const [run] = await db`insert into collect_runs default values returning id`;
+  const errors: string[] = [];
+  const accounts = await db<{ id: number; handle: string; x_user_id: string }[]>`
+    select id, handle, x_user_id from accounts where not is_competitor and x_user_id is not null order by id`;
+  let n = 0;
+  for (const acc of accounts) {
+    try {
+      const posts = await userTweetsSince(acc.x_user_id, new Date(now.getTime() - 3 * 3600_000), acc.handle);
+      await savePosts(acc.id, posts, now);
+      n += posts.length;
+    } catch (e) {
+      errors.push(`@${acc.handle}: ${(e as Error).message}`);
+    }
+  }
+  await db`
+    update collect_runs set finished_at = now(), post_reads = ${usage.postReads}, user_reads = ${usage.userReads},
+      error = ${errors.length ? errors.join('\n') : null}
+    where id = ${run.id}`;
+  log(`1時間ごとの収集: ${accounts.length} アカウント、投稿 ${n} 件`);
+  return { posts: n, errors };
+}

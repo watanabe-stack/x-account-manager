@@ -1,10 +1,11 @@
-import { listAccounts, monthUsage } from '@/lib/queries';
-import { addAccountAction, deleteAccountAction } from '../actions';
+import { getBrand, listAccounts, monthUsage } from '@/lib/queries';
+import { addAccountAction, deleteAccountAction, saveBrandAction } from '../actions';
 
 export const dynamic = 'force-dynamic';
 
-export default async function Settings() {
-  const [accounts, use] = await Promise.all([listAccounts(), monthUsage()]);
+export default async function Settings({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
+  const sp = await searchParams;
+  const [accounts, use, brand] = await Promise.all([listAccounts(), monthUsage(), getBrand()]);
   return (
     <>
       <div className="title"><h2>アカウントの登録・削除</h2></div>
@@ -45,6 +46,23 @@ export default async function Settings() {
             ))}
           </tbody>
         </table>
+      </section>
+      <section className="card">
+        <div className="ct">レポートのロゴと社名</div>
+        <div className="cs">PDF・PowerPointのレポートの左上に入ります。PNGかJPEG、1MBまで</div>
+        {sp.saved && <div className="cs good" role="status">保存しました</div>}
+        {sp.logo === 'invalid' && <div className="cs bad" role="status">ロゴはPNGかJPEGの1MBまでの画像にしてください</div>}
+        <form action={saveBrandAction} className="form pad">
+          <label style={{ flex: '1 1 220px' }}>社名<input className="input" name="company" defaultValue={brand.company_name ?? ''} placeholder="例:○○コンサルティング" /></label>
+          <label>ロゴ画像<input className="input" type="file" name="logo" accept="image/png,image/jpeg" /></label>
+          {brand.has_logo && (
+            <>
+              <img src="/api/logo" alt="現在のロゴ" style={{ height: 40, maxWidth: 160, objectFit: 'contain', border: '1px solid var(--line)', borderRadius: 6, padding: 4 }} />
+              <label style={{ flexDirection: 'row', alignItems: 'center', minHeight: 40 }}><input type="checkbox" name="removeLogo" /> ロゴを外す</label>
+            </>
+          )}
+          <button className="btn">保存</button>
+        </form>
       </section>
       <section className="card">
         <div className="ct">今月のAPI利用(概算)</div>

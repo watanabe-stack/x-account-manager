@@ -6,7 +6,7 @@ import { BarCell, DailyBars, FollowerChart, Heatmap } from '../../components/cha
 import { PrintButton } from '../../components/print-button';
 import { TagSelect } from '../../components/tag-select';
 import {
-  addKeywordAction, addMeasureAction, deleteKeywordAction, deleteMeasureAction,
+  addKeywordAction, addMeasureAction, deleteKeywordAction, deleteMeasureAction, saveSubscriptionAction, testSendAction,
 } from '../../actions';
 
 export const dynamic = 'force-dynamic';
@@ -64,7 +64,7 @@ export default async function AccountPage({ params, searchParams }: { params: Pr
       {tab === 'analysis' && <AnalysisTab id={a.id} />}
       {tab === 'kw' && <KeywordTab id={a.id} handle={a.handle} />}
       {tab === 'test' && <TestTab id={a.id} handle={a.handle} pivot={sp.pivot} span={Number(sp.span) || 14} />}
-      {tab === 'report' && <ReportTab id={a.id} name={a.name ?? '@' + a.handle} me={me} />}
+      {tab === 'report' && <ReportTab id={a.id} handle={a.handle} name={a.name ?? '@' + a.handle} me={me} sent={sp.sent} />}
     </>
   );
 }
@@ -235,10 +235,11 @@ async function AnalysisTab({ id }: { id: number }) {
         <div className="ct">初速</div>
         <div className="cs">最終インプのうち、投稿後に何割が届いていたか(投稿から14日以上たった{speed?.n ?? 0}件の平均)</div>
         <div className="stats">
+          <div className="stat"><div className="l">1時間後</div><div className="v">{speed?.nh ? pct(speed.h1, 0) : '-'}</div></div>
           <div className="stat"><div className="l">1日後</div><div className="v">{pct(speed?.d1, 0)}</div></div>
           <div className="stat"><div className="l">7日後</div><div className="v">{pct(speed?.d7, 0)}</div></div>
         </div>
-        <div className="cs">1時間後の値は、1時間ごとの収集を有効にすると表示できます</div>
+        {!speed?.nh && <div className="cs">1時間後の値は、1時間ごとの収集が動き始めると表示されます</div>}
       </section>
       <section className="card">
         <div className="ct">投稿の要素別(90日)</div>
@@ -417,8 +418,9 @@ async function TestTab({ id, handle, pivot: pivotIn, span: spanIn }: { id: numbe
   );
 }
 
-async function ReportTab({ id, name, me }: { id: number; name: string; me: q.AccountRow }) {
-  const [posts, partners, fol, measures] = await Promise.all([q.listPosts(id, null, 30, 2000), q.listPartners(id), q.followerSeries(id, 31), q.listMeasures(id)]);
+async function ReportTab({ id, handle, name, me, sent }: { id: number; handle: string; name: string; me: q.AccountRow; sent?: string }) {
+  const [posts, partners, fol, measures, sub] = await Promise.all([q.listPosts(id, null, 30, 2000), q.listPartners(id), q.followerSeries(id, 31), q.listMeasures(id), q.getSubscription(id)]);
+  const mailReady = !!process.env.RESEND_API_KEY && !!process.env.MAIL_FROM;
   const top = [...posts].sort((x, y) => y.impressions - x.impressions).slice(0, 3);
   const delta = me.imp_prev30 ? me.imp30 / me.imp_prev30 - 1 : null;
   const folGain = fol.length > 1 ? fol.at(-1)!.followers - fol[0].followers : null;
@@ -430,6 +432,7 @@ async function ReportTab({ id, name, me }: { id: number; name: string; me: q.Acc
     recent.length ? `この期間の施策: ${recent.map((m) => `${m.day.slice(5).replace('-', '/')} ${m.text}`).join('、')}。` : '',
   ].filter(Boolean);
   return (
+    <>
     <section className="card" id="report">
       <div className="pad" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 12, paddingTop: 12 }}>
         <div style={{ fontSize: 16, fontWeight: 700 }}>{name} 運用レポート(直近30日)</div>
@@ -458,8 +461,58 @@ async function ReportTab({ id, name, me }: { id: number; name: string; me: q.Acc
             ))}
           </div>
         </div>
-        <div className="sub">ロゴ入りレポートのメール自動配信は次の段階で追加します</div>
       </div>
     </section>
+    <section className="card">
+      <div className="ct">レポートファイル(ロゴ入り)</div>
+      <div className="cs">ロゴと社名は「アカウントの登録・削除」画面の下で設定します</div>
+      <div className="pad pills">
+        <a className="pill" href={`/api/report/${handle}?period=month&format=pdf`}>先月のPDF</a>
+        <a className="pill" href={`/api/report/${handle}?period=month&format=pptx`}>先月のPowerPoint</a>
+        <a className="pill" href={`/api/report/${handle}?period=week&format=pdf`}>先週のPDF</a>
+        <a className="pill" href={`/api/report/${handle}?period=week&format=pptx`}>先週のPowerPoint</a>
+      </div>
+    </section>
+    <section className="card">
+      <div className="ct">自動配信</div>
+      <div className="cs">毎朝の収集のあと、送る日ならクライアントへメールで送ります(毎月1日は先月分、毎週月曜は先週分)</div>
+      {!mailReady && <div className="cs bad">メール送信の設定(RESEND_API_KEY と MAIL_FROM)がまだのため、保存はできますが送信されません</div>}
+      {sent && <div className="cs" role="status">{sent === 'ok' ? <span className="good">テスト送信しました</span> : <span className="bad">テスト送信できませんでした: {sent}</span>}</div>}
+      <form action={saveSubscriptionAction} className="form pad" style={{ paddingBottom: 10 }}>
+        <input type="hidden" name="handle" value={handle} />
+        <label style={{ flex: '1 1 260px' }}>送付先(複数はカンマ区切り)
+          <input className="input" name="recipients" type="text" defaultValue={sub?.recipients ?? ''} placeholder="client@example.com" />
+        </label>
+        <label>頻度
+          <select className="input" name="frequency" defaultValue={sub?.frequency ?? 'monthly'}>
+            <option value="monthly">毎月1日</option>
+            <option value="weekly">毎週月曜</option>
+          </select>
+        </label>
+        <label>形式
+          <select className="input" name="format" defaultValue={sub?.format ?? 'pdf'}>
+            <option value="pdf">PDF</option>
+            <option value="pptx">PowerPoint</option>
+          </select>
+        </label>
+        <label style={{ flexDirection: 'row', alignItems: 'center', minHeight: 40 }}>
+          <input type="checkbox" name="enabled" defaultChecked={sub?.enabled ?? true} style={{ width: 18, height: 18 }} /> 自動配信する
+        </label>
+        <button className="btn">保存</button>
+      </form>
+      {sub && (
+        <div className="pad form" style={{ alignItems: 'center' }}>
+          <span className="sub" style={{ fontSize: 12 }}>
+            {sub.enabled ? '自動配信オン' : '自動配信オフ'}{sub.last_sent_on ? ` ・ 前回送付 ${sub.last_sent_on.replace(/-/g, '/')}` : ''}
+            {sub.last_error ? <span className="bad"> ・ 前回の送信エラー: {sub.last_error}</span> : null}
+          </span>
+          <form action={testSendAction} style={{ marginLeft: 'auto' }}>
+            <input type="hidden" name="handle" value={handle} />
+            <button className="btn ghost">いまテスト送信</button>
+          </form>
+        </div>
+      )}
+    </section>
+    </>
   );
 }

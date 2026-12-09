@@ -132,15 +132,16 @@ export async function dailyStats(accountId: number, from: string, to: string) {
 
 /** 投稿後1日目・7日目時点で、最新インプの何割に届いていたか */
 export async function speedStats(accountId: number) {
-  const [r] = await sql()<{ d1: number | null; d7: number | null; n: number }[]>`
+  const [r] = await sql()<{ h1: number | null; d1: number | null; d7: number | null; n: number; nh: number }[]>`
     with s as (
       select p.id, l.impressions as final,
+        (select impressions from post_metrics x where x.post_id = p.id and x.captured_at between p.created_at + interval '30 minutes' and p.created_at + interval '2 hours' order by captured_at desc limit 1) as h1,
         (select impressions from post_metrics x where x.post_id = p.id and x.captured_at <= p.created_at + interval '30 hours' order by captured_at desc limit 1) as d1,
         (select impressions from post_metrics x where x.post_id = p.id and x.captured_at <= p.created_at + interval '8 days' order by captured_at desc limit 1) as d7
       from posts p join post_latest l on l.post_id = p.id
       where p.account_id = ${accountId} and p.created_at < now() - interval '14 days' and l.impressions > 0
     )
-    select avg(d1::float / final) as d1, avg(d7::float / final) as d7, count(*)::int as n from s`;
+    select avg(h1::float / final) as h1, avg(d1::float / final) as d1, avg(d7::float / final) as d7, count(*)::int as n, count(h1)::int as nh from s`;
   return r;
 }
 
@@ -237,4 +238,39 @@ export async function alerts(): Promise<Alert[]> {
       .filter((r) => r.recent >= 3 && r.recent > (r.before / 6) * 2)
       .map((r) => ({ kind: 'negative' as const, handle: r.handle, name: label(r), text: `否定的な口コミが24時間で${r.recent}件`, tab: 'kw' })),
   ];
+}
+
+export type Subscription = { recipients: string; frequency: string; format: string; enabled: boolean; last_sent_on: string | null; last_error: string | null };
+
+export async function getSubscription(accountId: number) {
+  const [r] = await sql()<Subscription[]>`
+    select recipients, frequency, format, enabled, to_char(last_sent_on, 'YYYY-MM-DD') as last_sent_on, last_error
+    from report_subscriptions where account_id = ${accountId}`;
+  return r ?? null;
+}
+
+export async function saveSubscription(accountId: number, s: { recipients: string; frequency: string; format: string; enabled: boolean }) {
+  await sql()`
+    insert into report_subscriptions (account_id, recipients, frequency, format, enabled)
+    values (${accountId}, ${s.recipients}, ${s.frequency}, ${s.format}, ${s.enabled})
+    on conflict (account_id) do update set recipients = excluded.recipients, frequency = excluded.frequency,
+      format = excluded.format, enabled = excluded.enabled`;
+}
+
+export async function getBrand() {
+  const [r] = await sql()<{ company_name: string | null; has_logo: boolean }[]>`
+    select company_name, logo is not null as has_logo from report_settings where id = 1`;
+  return r ?? { company_name: null, has_logo: false };
+}
+
+export async function saveBrand(company: string | null, logo?: { data: Buffer; mime: string } | null) {
+  const db = sql();
+  await db`insert into report_settings (id, company_name) values (1, ${company}) on conflict (id) do update set company_name = excluded.company_name`;
+  if (logo === null) await db`update report_settings set logo = null, logo_mime = null where id = 1`;
+  else if (logo) await db`update report_settings set logo = ${logo.data}, logo_mime = ${logo.mime} where id = 1`;
+}
+
+export async function getLogo() {
+  const [r] = await sql()<{ logo: Buffer | null; logo_mime: string | null }[]>`select logo, logo_mime from report_settings where id = 1`;
+  return r?.logo && r.logo_mime ? { data: Buffer.from(r.logo), mime: r.logo_mime } : null;
 }
