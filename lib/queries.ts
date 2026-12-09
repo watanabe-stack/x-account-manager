@@ -142,7 +142,7 @@ export async function speedStats(accountId: number) {
       where p.account_id = ${accountId} and p.created_at < now() - interval '14 days' and l.impressions > 0
     )
     select avg(h1::float / final) as h1, avg(d1::float / final) as d1, avg(d7::float / final) as d7, count(*)::int as n, count(h1)::int as nh from s`;
-  return r;
+  return r ?? { h1: null, d1: null, d7: null, n: 0, nh: 0 };
 }
 
 export async function listMeasures(accountId: number) {
@@ -196,7 +196,8 @@ export async function monthUsage() {
   const [r] = await sql()<{ posts: number; users: number }[]>`
     select coalesce(sum(post_reads), 0)::int as posts, coalesce(sum(user_reads), 0)::int as users
     from collect_runs where started_at > date_trunc('month', now())`;
-  return { ...r, usd: r.posts * 0.005 + r.users * 0.01 };
+  const posts = Number(r?.posts ?? 0), users = Number(r?.users ?? 0);
+  return { posts, users, usd: posts * 0.005 + users * 0.01 };
 }
 
 export type Alert = { kind: 'surge' | 'drop' | 'negative'; handle: string; name: string; text: string; tab: string };

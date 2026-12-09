@@ -36,13 +36,16 @@ export function sql() {
 export function ensureSchema() {
   if (!globalThis.__schemaReady) {
     const file = path.join(process.cwd(), 'db', 'schema.sql');
-    globalThis.__schemaReady = sql()
+    // 表づくりは専用の接続で行う。普段の接続と混ざると、同時に走った別の問い合わせの結果が崩れることがある
+    const once = postgres(databaseUrl()!, { prepare: false, max: 1, onnotice: () => {} });
+    globalThis.__schemaReady = once
       .unsafe(readFileSync(file, 'utf8'))
       .then(() => undefined)
       .catch((e) => {
         globalThis.__schemaReady = undefined;
         throw e;
-      });
+      })
+      .finally(() => once.end({ timeout: 5 }));
   }
   return globalThis.__schemaReady;
 }
