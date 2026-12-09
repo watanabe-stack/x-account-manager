@@ -3,9 +3,12 @@
 // ローカル開発で APP_PASSWORD がなければ保護しない。公開環境(Vercel)で未設定なら、安全のため画面を開かない。
 import { NextResponse, type NextRequest } from 'next/server';
 
+// 全角英数字→半角、前後の空白・改行を除く(入力時の日本語入力モードの違いで弾かれないように)
+const norm = (s: string) => s.normalize('NFKC').trim();
+
 export function proxy(req: NextRequest) {
-  const user = process.env.APP_USER || 'admin';
-  const pass = process.env.APP_PASSWORD;
+  const user = norm(process.env.APP_USER || 'admin').toLowerCase();
+  const pass = process.env.APP_PASSWORD ? norm(process.env.APP_PASSWORD) : '';
   if (!pass) {
     if (!process.env.VERCEL) return NextResponse.next();
     return new NextResponse(
@@ -15,8 +18,13 @@ export function proxy(req: NextRequest) {
   }
   const auth = req.headers.get('authorization') ?? '';
   if (auth.startsWith('Basic ')) {
-    const [u, ...rest] = atob(auth.slice(6)).split(':');
-    if (u === user && rest.join(':') === pass) return NextResponse.next();
+    // ブラウザはUTF-8で送るので、日本語や全角が混ざっても正しく読めるように戻す
+    const bin = atob(auth.slice(6));
+    const decoded = new TextDecoder().decode(Uint8Array.from(bin, (c) => c.charCodeAt(0)));
+    const i = decoded.indexOf(':');
+    const u = norm(decoded.slice(0, i)).toLowerCase();
+    const p = norm(decoded.slice(i + 1));
+    if (i >= 0 && u === user && p === pass) return NextResponse.next();
   }
   return new NextResponse('ログインが必要です', {
     status: 401,
