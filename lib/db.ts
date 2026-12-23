@@ -1,6 +1,7 @@
 import postgres from 'postgres';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 
 declare global {
   // 開発中のホットリロードで接続が増えないように使い回す
@@ -41,20 +42,38 @@ export function sql() {
     const url = databaseUrl();
     if (!url) throw new Error('データベースがつながっていません(DATABASE_URL / POSTGRES_URL)');
     // Supabaseのトランザクションプーラー(6543番)ではprepareを使えない
-    globalThis.__sql = postgres(url, { ...OPTIONS, max: 3, idle_timeout: 20 });
+    // Supabaseのセッションモードは全体で同時15接続まで。画面を開くたびに起動するサーバーが増えても溢れないよう、
+    // 1つあたり2本までにし、使っていない接続はすぐ返す
+    globalThis.__sql = postgres(url, { ...OPTIONS, max: 2, idle_timeout: 5, max_lifetime: 120 });
   }
   return globalThis.__sql;
 }
 
-/** 表(テーブル)がなければ作る。何度実行しても安全。起動時に1回だけ走る */
+/**
+ * 表(テーブル)がなければ作る。何度実行しても安全。
+ * 同じ内容をすでに流してあれば何もしない(サーバーが同時にいくつも起動したとき、表の作り直しが重なって固まるのを防ぐ)。
+ * 流すときも、データベース側の鍵で1つずつ順番に流す。
+ */
 export function ensureSchema() {
   if (!globalThis.__schemaReady) {
-    const file = path.join(process.cwd(), 'db', 'schema.sql');
-    // 表づくりは専用の接続で行う。普段の接続と混ざると、同時に走った別の問い合わせの結果が崩れることがある
+    const text = readFileSync(path.join(process.cwd(), 'db', 'schema.sql'), 'utf8');
+    const hash = createHash('sha256').update(text).digest('hex').slice(0, 16);
     const once = postgres(databaseUrl()!, { ...OPTIONS, max: 1 });
-    globalThis.__schemaReady = once
-      .unsafe(readFileSync(file, 'utf8'))
-      .then(() => undefined)
+    globalThis.__schemaReady = (async () => {
+      const [{ t }] = await once`select to_regclass('public.app_meta') is not null as t`;
+      if (t) {
+        const [done] = await once`select 1 from app_meta where key = 'schema' and value = ${hash}`;
+        if (done) return;
+      }
+      await once.begin(async (tx) => {
+        await tx`select pg_advisory_xact_lock(724001)`;
+        await tx`create table if not exists app_meta (key text primary key, value text not null)`;
+        const [again] = await tx`select 1 from app_meta where key = 'schema' and value = ${hash}`;
+        if (again) return;
+        await tx.unsafe(text);
+        await tx`insert into app_meta (key, value) values ('schema', ${hash}) on conflict (key) do update set value = excluded.value`;
+      });
+    })()
       .catch((e) => {
         globalThis.__schemaReady = undefined;
         throw e;

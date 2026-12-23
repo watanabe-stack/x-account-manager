@@ -10,20 +10,23 @@ import './globals.css';
 export const metadata: Metadata = { title: 'X アカウント一元管理' };
 export const dynamic = 'force-dynamic';
 
-async function load() {
-  if (!databaseUrl()) return null;
+async function load(): Promise<Loaded | 'nodb' | 'error'> {
+  if (!databaseUrl()) return 'nodb';
   try {
     await ensureSchema();
     const [accounts, run, use, xToken] = await Promise.all([listAccounts(), lastRun(), monthUsage(), getConfig('X_BEARER_TOKEN')]);
     return { accounts, run, use, xToken: !!xToken };
   } catch (e) {
     console.error(e);
-    return null;
+    return 'error';
   }
 }
 
+type Loaded = { accounts: Awaited<ReturnType<typeof listAccounts>>; run: Awaited<ReturnType<typeof lastRun>>; use: Awaited<ReturnType<typeof monthUsage>>; xToken: boolean };
+
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
-  const d = await load();
+  const r = await load();
+  const d = typeof r === 'string' ? null : r;
   return (
     <html lang="ja">
       <head>
@@ -48,6 +51,16 @@ export default async function RootLayout({ children }: { children: React.ReactNo
             <Sidebar accounts={d.accounts.map((a) => ({ handle: a.handle, name: a.name, comp: a.is_competitor }))} />
             <main className="main">{children}</main>
           </div>
+        ) : r === 'error' ? (
+          <main className="main" style={{ maxWidth: 640, margin: '40px auto' }}>
+            <section className="card">
+              <div className="ct">いま混み合っていて、データを読み込めませんでした</div>
+              <div className="cs" style={{ lineHeight: 1.9 }}>
+                設定の問題ではありません。30秒ほど待ってから、F5(再読み込み)を押してください。<br />
+                何度やっても直らないときは、この画面をそのまま知らせてください。
+              </div>
+            </section>
+          </main>
         ) : (
           <main className="main" style={{ maxWidth: 640, margin: '40px auto' }}>
             <section className="card">
