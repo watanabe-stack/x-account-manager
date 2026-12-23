@@ -4,7 +4,9 @@ import { listAccounts, lastRun, monthUsage } from '@/lib/queries';
 import { databaseUrl, ensureSchema } from '@/lib/db';
 import { getConfig } from '@/lib/config';
 import { jst } from '@/lib/format';
+import { headers } from 'next/headers';
 import { Sidebar } from './sidebar';
+import { isValidViewToken } from '@/lib/viewer';
 import './globals.css';
 
 export const metadata: Metadata = { title: 'X アカウント一元管理' };
@@ -27,18 +29,26 @@ type Loaded = { accounts: Awaited<ReturnType<typeof listAccounts>>; run: Awaited
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
   const r = await load();
   const d = typeof r === 'string' ? null : r;
+  // クライアント用の閲覧専用ページ(/view/…)は、管理用のメニューや設定を出さない
+  const vt = (await headers()).get('x-viewer');
+  const viewer = vt != null && d ? ((await isValidViewToken(vt)) ? vt : '') : null;
   return (
     <html lang="ja">
       <head>
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700&display=swap" rel="stylesheet" />
+        {viewer != null && <meta name="robots" content="noindex, nofollow" />}
+        {viewer != null && <meta name="referrer" content="no-referrer" />}
       </head>
       <body>
         <header className="top">
           <h1>
-            <Link href="/" style={{ color: 'inherit' }}>X アカウント一元管理</Link>
+            <Link href={viewer != null ? `/view/${viewer}` : '/'} style={{ color: 'inherit' }}>X アカウント一元管理</Link>
           </h1>
-          {d && (
+          {d && viewer != null && (
+            <span className="meta">閲覧専用 ・ 最終更新 {d.run?.finished_at ? jst(d.run.finished_at) : 'まだありません'}</span>
+          )}
+          {d && viewer == null && (
             <span className="meta">
               公開情報のみ ・ 最終収集 {d.run?.finished_at ? jst(d.run.finished_at) : 'まだありません'} ・ 今月のAPI概算 ${d.use.usd.toFixed(2)}
               {d.run?.error ? <span className="bad"> ・ 前回の収集でエラーあり</span> : null}
@@ -48,7 +58,11 @@ export default async function RootLayout({ children }: { children: React.ReactNo
         </header>
         {d ? (
           <div className="shell">
-            <Sidebar accounts={d.accounts.map((a) => ({ handle: a.handle, name: a.name, comp: a.is_competitor }))} />
+            {viewer != null ? (
+              viewer ? <Sidebar viewerBase={`/view/${viewer}`} accounts={d.accounts.filter((a) => !a.is_competitor).map((a) => ({ handle: a.handle, name: a.name, comp: false }))} /> : <nav className="side" />
+            ) : (
+              <Sidebar accounts={d.accounts.map((a) => ({ handle: a.handle, name: a.name, comp: a.is_competitor }))} />
+            )}
             <main className="main">{children}</main>
           </div>
         ) : r === 'error' ? (

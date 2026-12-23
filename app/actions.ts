@@ -9,6 +9,7 @@ import { sendReport } from '@/lib/deliver';
 import { setConfig } from '@/lib/config';
 import { checkXToken, enableHourly, disableHourly, appUrl } from '@/lib/setup';
 import { headers } from 'next/headers';
+import { disableViewToken, rotateViewToken } from '@/lib/viewer';
 
 const cleanHandle = (s: FormDataEntryValue | null) =>
   String(s ?? '')
@@ -172,4 +173,14 @@ export async function collectNowAction() {
   }
   revalidatePath('/', 'layout');
   redirect(`/?collected=${encodeURIComponent(msg)}`);
+}
+
+export async function createViewLinkAction() {
+  await rotateViewToken();
+  redirect('/settings?view=new#viewer');
+}
+
+export async function disableViewLinkAction() {
+  await disableViewToken();
+  redirect('/settings?view=off#viewer');
 }

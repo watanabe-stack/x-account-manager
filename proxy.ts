@@ -7,10 +7,27 @@ import { NextResponse, type NextRequest } from 'next/server';
 const norm = (s: string) => s.normalize('NFKC').trim();
 
 export function proxy(req: NextRequest) {
+  // クライアント用の閲覧専用ページはパスワードなし(URLの合言葉をページ側で確かめる)。画面の枠を閲覧用にするための印を付ける
+  if (req.nextUrl.pathname.startsWith('/view/')) {
+    // 見るだけ。書き込み(フォーム送信・サーバーアクション)はパスワードなしでは一切受け付けない
+    if (req.method !== 'GET' && req.method !== 'HEAD') return new NextResponse('閲覧専用です', { status: 405 });
+    const h = new Headers(req.headers);
+    h.set('x-viewer', req.nextUrl.pathname.split('/')[2] ?? '');
+    const res = NextResponse.next({ request: { headers: h } });
+    res.headers.set('X-Robots-Tag', 'noindex, nofollow');
+    res.headers.set('Referrer-Policy', 'no-referrer');
+    return res;
+  }
+  // 管理画面に、外から閲覧用の印を持ち込ませない
+  const clean = () => {
+    const h = new Headers(req.headers);
+    h.delete('x-viewer');
+    return NextResponse.next({ request: { headers: h } });
+  };
   const user = norm(process.env.APP_USER || 'admin').toLowerCase();
   const pass = process.env.APP_PASSWORD ? norm(process.env.APP_PASSWORD) : '';
   if (!pass) {
-    if (!process.env.VERCEL) return NextResponse.next();
+    if (!process.env.VERCEL) return clean();
     return new NextResponse(
       'パスワードがまだ設定されていません。Vercel の Settings → Environment Variables で APP_PASSWORD を追加し、Redeploy してください。',
       { status: 503, headers: { 'Content-Type': 'text/plain; charset=utf-8' } },
@@ -24,7 +41,7 @@ export function proxy(req: NextRequest) {
     const i = decoded.indexOf(':');
     const u = norm(decoded.slice(0, i)).toLowerCase();
     const p = norm(decoded.slice(i + 1));
-    if (i >= 0 && u === user && p === pass) return NextResponse.next();
+    if (i >= 0 && u === user && p === pass) return clean();
   }
   return new NextResponse('ログインが必要です', {
     status: 401,
