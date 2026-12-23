@@ -1,40 +1,74 @@
 // サーバー側で描く軽いグラフ(SVG)。外部ライブラリは使わない。
 import { fmt } from '@/lib/format';
 
-/** フォロワー推移の折れ線。marks は施策ログの日付 */
+/** フォロワー推移の折れ線と、日ごとの増減の棒(数字・日付つき)。marks は施策ログの日付 */
 export function FollowerChart({ series, marks }: { series: { day: string; followers: number }[]; marks: { day: string; text: string }[] }) {
   if (series.length < 2) return <div className="empty">フォロワー数は収集を始めた日から毎日記録します。2日分たまるとグラフが出ます。</div>;
-  const W = 720, H = 190, X0 = 56, XW = W - X0 - 8, Y0 = 16, YH = 120;
+  const W = 760, X0 = 56, XW = W - X0 - 16, Y0 = 18, YH = 120;
+  const GB = 236, GUP = 52, GDN = 18; // 増減の棒の基準線・上の高さ・下の高さ
+  const H = GB + GDN + 28;
   const vals = series.map((s) => s.followers);
   const min = Math.min(...vals), max = Math.max(...vals), span = Math.max(1, max - min);
   const t0 = Date.parse(series[0].day), t1 = Date.parse(series.at(-1)!.day);
   const x = (day: string) => X0 + ((Date.parse(day) - t0) / Math.max(1, t1 - t0)) * XW;
   const y = (v: number) => Y0 + YH - ((v - min) / span) * YH;
+  const md = (d: string) => `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}`;
   const line = series.map((s, i) => `${i ? 'L' : 'M'}${x(s.day).toFixed(1)} ${y(s.followers).toFixed(1)}`).join(' ');
   const gains = series.slice(1).map((s, i) => ({ day: s.day, g: s.followers - series[i].followers }));
-  const gmax = Math.max(1, ...gains.map((g) => g.g));
+  const gmax = Math.max(1, ...gains.map((g) => Math.abs(g.g)));
+  const n = series.length;
+  const gap = XW / Math.max(1, n - 1); // 1日ぶんの幅
+  const bw = Math.max(3, Math.min(16, gap * 0.6));
+  // 数字は1日の幅が狭いときは間引く(0の日は出さない)
+  const labelEvery = Math.max(1, Math.ceil(24 / gap));
+  const dateEvery = Math.max(1, Math.ceil(36 / gap));
   return (
     <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`フォロワー数の推移。${fmt(vals[0])}から${fmt(vals.at(-1))}へ`} style={{ width: '100%', height: 'auto', display: 'block' }}>
       {[min, (min + max) / 2, max].map((v, i) => (
         <g key={i}>
-          <line x1={X0} x2={W - 4} y1={y(v)} y2={y(v)} stroke="#eef0f3" />
+          <line x1={X0} x2={W - 8} y1={y(v)} y2={y(v)} stroke="#eef0f3" />
           <text x={X0 - 6} y={y(v) + 4} textAnchor="end" fontSize="11" fill="#5b6270">{fmt(v)}</text>
         </g>
       ))}
       {marks.filter((m) => Date.parse(m.day) >= t0 && Date.parse(m.day) <= t1).map((m, i) => (
         <g key={i}>
-          <line x1={x(m.day)} x2={x(m.day)} y1={8} y2={H - 4} stroke="#8a4b00" strokeDasharray="3 3" />
-          <text x={x(m.day) + 4} y={14} fontSize="11" fill="#8a4b00">{m.day.slice(5).replace('-', '/')}<title>{m.text}</title></text>
+          <line x1={x(m.day)} x2={x(m.day)} y1={10} y2={GB + GDN} stroke="#8a4b00" strokeDasharray="3 3" />
+          <text x={x(m.day) + 4} y={14} fontSize="11" fill="#8a4b00">施策 {md(m.day)}<title>{m.text}</title></text>
         </g>
       ))}
       <path d={`${line} L${x(series.at(-1)!.day)} ${Y0 + YH} L${X0} ${Y0 + YH} Z`} fill="rgba(36,87,214,0.10)" />
       <path d={line} fill="none" stroke="#2457d6" strokeWidth={2} />
-      {gains.map((g) => {
-        const h = (Math.max(0, g.g) / gmax) * 34;
+      {/* 日ごとの増減 */}
+      <text x={X0 - 6} y={GB - GUP - 6} textAnchor="end" fontSize="11" fill="#5b6270">増減</text>
+      <line x1={X0 - 4} x2={W - 8} y1={GB} y2={GB} stroke="#c9ced6" />
+      {gains.map((g, i) => {
+        const up = g.g >= 0;
+        const h = (Math.abs(g.g) / gmax) * (up ? GUP : GDN);
+        const cx = x(g.day);
+        const showNum = g.g !== 0 && (labelEvery === 1 || i % labelEvery === labelEvery - 1 || Math.abs(g.g) === gmax);
         return (
-          <rect key={g.day} x={x(g.day) - 3} y={H - 4 - h} width={6} height={h} fill="#1f7a3d" opacity={0.55}>
-            <title>{`${g.day.slice(5).replace('-', '/')} ${g.g >= 0 ? '+' : ''}${fmt(g.g)}人`}</title>
-          </rect>
+          <g key={g.day}>
+            <rect x={cx - bw / 2} y={up ? GB - h : GB} width={bw} height={Math.max(g.g ? 1.5 : 0, h)} fill={up ? '#1f7a3d' : '#c0392b'} opacity={0.6}>
+              <title>{`${md(g.day)} ${up ? '+' : ''}${fmt(g.g)}人`}</title>
+            </rect>
+            {showNum && (
+              <text x={cx} y={up ? GB - h - 3 : GB + h + 10} textAnchor="middle" fontSize="10" fontWeight={600} fill={up ? '#17663a' : '#a12b22'}>
+                {up ? '+' : ''}{fmt(g.g)}
+              </text>
+            )}
+          </g>
+        );
+      })}
+      {/* 日付 */}
+      {series.map((s, i) => {
+        const last = i === n - 1;
+        if (!last && i % dateEvery !== 0) return null;
+        if (!last && n - 1 - i < dateEvery * 0.6) return null; // 最後の日付と重なるものは出さない
+        return (
+          <g key={s.day}>
+            <line x1={x(s.day)} x2={x(s.day)} y1={GB + GDN + 2} y2={GB + GDN + 6} stroke="#c9ced6" />
+            <text x={x(s.day)} y={GB + GDN + 18} textAnchor={i === 0 ? 'start' : last ? 'end' : 'middle'} fontSize="11" fill="#5b6270">{md(s.day)}</text>
+          </g>
         );
       })}
     </svg>

@@ -318,7 +318,7 @@ async function AnalysisTab({ id, r }: { id: number; r: Range }) {
       </section>
       <section className="card" style={{ gridColumn: '1 / -1' }}>
         <div className="ct">フォロワー推移</div>
-        <div className="cs">点線は施策ログの日付。下の緑の棒は日ごとの増加数{last != null && first30 != null ? ` ・ 期間中の増減 ${last - first30 >= 0 ? '+' : ''}${fmt(last - first30)}` : ''}</div>
+        <div className="cs">点線は施策ログの日付。下の棒は日ごとの増減(緑＝増えた人数、赤＝減った人数){last != null && first30 != null ? ` ・ 期間中の増減 ${last - first30 >= 0 ? '+' : ''}${fmt(last - first30)}` : ''}</div>
         <div className="pad"><FollowerChart series={fol} marks={measures} /></div>
       </section>
       <section className="card">
