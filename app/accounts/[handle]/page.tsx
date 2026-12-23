@@ -3,7 +3,7 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import * as q from '@/lib/queries';
 import { parseRange, PRESETS, rangeQuery, type Range } from '@/lib/range';
-import { advice, factors, judgeMeasure, MEASURE_METRICS, verdicts, type Judgement } from '@/lib/insights';
+import { advice, factors, judgeMeasure, MEASURE_METRICS, verdicts, xTimes, type Judgement } from '@/lib/insights';
 import { fmt, jst, jstDayOffset, KIND_LABEL, pct, signedPct, TAGS } from '@/lib/format';
 import { BarCell, DailyBars, FollowerChart, Heatmap } from '../../components/charts';
 import { PrintButton } from '../../components/print-button';
@@ -84,7 +84,7 @@ function VerdictChip({ v }: { v?: { label: string; ratio: number | null } }) {
   const cls = v.label === '当たり' ? 'hit' : v.label === '外れ' ? 'miss' : 'plain';
   return (
     <span className={`verdict ${cls}`}>
-      {v.label}{v.ratio != null && v.label !== '普通' ? ` ${v.ratio.toFixed(1)}倍` : ''}
+      {v.label}{v.ratio != null && v.label !== '普通' ? ` ${xTimes(v.ratio)}` : ''}
     </span>
   );
 }
@@ -306,7 +306,7 @@ async function AnalysisTab({ id, r }: { id: number; r: Range }) {
                     <td style={{ minWidth: 160 }}>
                       <div className="liftbar">
                         <span className={f.lift >= 1 ? 'up' : 'down'} style={{ width: `${Math.min(100, (Math.abs(Math.log(f.lift)) / Math.log(maxLift)) * 100)}%` }} />
-                        <b className={f.lift >= 1 ? 'good' : 'bad'}>{f.lift.toFixed(1)}倍</b>
+                        <b className={f.lift >= 1 ? 'good' : 'bad'}>{xTimes(f.lift)}</b>
                       </div>
                     </td>
                   </tr>

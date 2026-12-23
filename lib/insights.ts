@@ -117,7 +117,8 @@ export function verdicts(posts: InsightPost[], now = Date.now()): Map<string, Ve
   return out;
 }
 
-const x = (n: number) => `${n.toFixed(1)}倍`;
+export const xTimes = (n: number) => `${n < 0.1 ? n.toFixed(2) : n.toFixed(1)}倍`;
+const x = xTimes;
 const share = (n: number) => `${Math.round(n * 100)}%`;
 const fmtN = (n: number) => Math.round(n).toLocaleString('ja-JP');
 
