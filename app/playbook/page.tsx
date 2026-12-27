@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { allStorePosts } from '@/lib/queries';
+import { allStorePosts, getClient } from '@/lib/queries';
 import { crossHits, crossPatterns } from '@/lib/insights';
 import { parseRange, PRESETS } from '@/lib/range';
 import { fmt, jst, TAGS } from '@/lib/format';
@@ -11,21 +11,23 @@ const pctS = (n: number) => `${Math.round(n * 100)}%`;
 export default async function Playbook({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   const sp = await searchParams;
   const r = parseRange(sp, '90');
-  const stores = await allStorePosts(r);
+  const clientId = Number(sp.client) || null;
+  const client = clientId ? await getClient(clientId) : null;
+  const stores = await allStorePosts(r, client?.id ?? null);
   const patterns = crossPatterns(stores, TAGS);
   const hits = crossHits(stores, 15);
   const withRec = patterns.filter((p) => p.recommend.length > 0);
   return (
     <>
       <div className="title">
-        <h2>店舗間の横展開</h2>
+        <h2>店舗間の横展開{client ? `(${client.name})` : ''}</h2>
         <span>他の店舗で当たった型を、まだやっていない店舗に広げるための画面です</span>
       </div>
       <div className="period">
         <span className="sub">期間</span>
         <div className="pills">
           {PRESETS.map(([k, l]) => (
-            <Link key={k} className={`pill ${r.key === k ? 'on' : ''}`} href={`/playbook?range=${k}`}>{l}</Link>
+            <Link key={k} className={`pill ${r.key === k ? 'on' : ''}`} href={`/playbook?range=${k}${client ? `&client=${client.id}` : ''}`}>{l}</Link>
           ))}
         </div>
         <span className="sub">{r.from.replaceAll('-', '/')} 〜 {r.to.replaceAll('-', '/')}({stores.length}アカウント・投稿{stores.reduce((s, x) => s + x.posts.length, 0)}件)</span>

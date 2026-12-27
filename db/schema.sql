@@ -11,6 +11,15 @@ create table if not exists accounts (
   created_at    timestamptz not null default now()
 );
 
+-- クライアント(取引先)。アカウントを振り分け、クライアントごとに閲覧用リンクを持つ
+create table if not exists clients (
+  id         serial primary key,
+  name       text not null,
+  view_token text unique,                      -- 閲覧用リンクの合言葉(nullなら閲覧ページは止まっている)
+  created_at timestamptz not null default now()
+);
+alter table accounts add column if not exists client_id int references clients(id) on delete set null;
+
 -- フォロワー数などの日次記録(過去分はAPIで取れないので毎日記録する)
 create table if not exists follower_snapshots (
   account_id  int not null references accounts(id) on delete cascade,
@@ -173,4 +182,24 @@ do $$ declare t text; begin
   for t in select tablename from pg_tables where schemaname = 'public' loop
     execute format('alter table public.%I enable row level security', t);
   end loop;
+end $$;
+
+-- 初回だけ: クライアントがまだ1件もなければ、今の登録を2社に分ける(2026-12 わたなべさんの指定)。
+--   管理アカウント → 「DAMZグループ」(以前の全体用の閲覧リンクは、このクライアントのリンクとして引き継ぐ)
+--   競合・ベンチマークに登録していたもの → 2社目のクライアントの管理アカウント
+-- 名前は仮。画面から変えられる。
+do $$
+declare c1 int; c2 int;
+begin
+  if not exists (select 1 from clients) and exists (select 1 from accounts) then
+    if exists (select 1 from accounts where not is_competitor) then
+      insert into clients (name, view_token) values ('DAMZグループ', (select value from app_config where key = 'VIEW_TOKEN')) returning id into c1;
+      update accounts set client_id = c1 where not is_competitor;
+    end if;
+    if exists (select 1 from accounts where is_competitor) then
+      insert into clients (name) values ('クライアント2') returning id into c2;
+      update accounts set client_id = c2, is_competitor = false where is_competitor;
+    end if;
+    delete from app_config where key = 'VIEW_TOKEN';
+  end if;
 end $$;

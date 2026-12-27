@@ -6,7 +6,8 @@ import { getConfig } from '@/lib/config';
 import { jst } from '@/lib/format';
 import { headers } from 'next/headers';
 import { Sidebar } from './sidebar';
-import { isValidViewToken } from '@/lib/viewer';
+import { inScope, resolveViewToken } from '@/lib/viewer';
+import { listClients } from '@/lib/queries';
 import './globals.css';
 
 export const metadata: Metadata = { title: 'X アカウント一元管理' };
@@ -16,22 +17,23 @@ async function load(): Promise<Loaded | 'nodb' | 'error'> {
   if (!databaseUrl()) return 'nodb';
   try {
     await ensureSchema();
-    const [accounts, run, use, xToken] = await Promise.all([listAccounts(), lastRun(), monthUsage(), getConfig('X_BEARER_TOKEN')]);
-    return { accounts, run, use, xToken: !!xToken };
+    const [accounts, run, use, xToken, clients] = await Promise.all([listAccounts(), lastRun(), monthUsage(), getConfig('X_BEARER_TOKEN'), listClients()]);
+    return { accounts, run, use, xToken: !!xToken, clients };
   } catch (e) {
     console.error(e);
     return 'error';
   }
 }
 
-type Loaded = { accounts: Awaited<ReturnType<typeof listAccounts>>; run: Awaited<ReturnType<typeof lastRun>>; use: Awaited<ReturnType<typeof monthUsage>>; xToken: boolean };
+type Loaded = { accounts: Awaited<ReturnType<typeof listAccounts>>; run: Awaited<ReturnType<typeof lastRun>>; use: Awaited<ReturnType<typeof monthUsage>>; xToken: boolean; clients: Awaited<ReturnType<typeof listClients>> };
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
   const r = await load();
   const d = typeof r === 'string' ? null : r;
   // クライアント用の閲覧専用ページ(/view/…)は、管理用のメニューや設定を出さない
   const vt = (await headers()).get('x-viewer');
-  const viewer = vt != null && d ? ((await isValidViewToken(vt)) ? vt : '') : null;
+  const scope = vt != null && d ? await resolveViewToken(vt) : null;
+  const viewer = vt != null && d ? (scope ? vt : '') : null;
   return (
     <html lang="ja">
       <head>
@@ -46,7 +48,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
             <Link href={viewer != null ? `/view/${viewer}` : '/'} style={{ color: 'inherit' }}>X アカウント一元管理</Link>
           </h1>
           {d && viewer != null && (
-            <span className="meta">閲覧専用 ・ 最終更新 {d.run?.finished_at ? jst(d.run.finished_at) : 'まだありません'}</span>
+            <span className="meta">{scope ? `${scope.name} ・ ` : ''}閲覧専用 ・ 最終更新 {d.run?.finished_at ? jst(d.run.finished_at) : 'まだありません'}</span>
           )}
           {d && viewer == null && (
             <span className="meta">
@@ -59,9 +61,9 @@ export default async function RootLayout({ children }: { children: React.ReactNo
         {d ? (
           <div className="shell">
             {viewer != null ? (
-              viewer ? <Sidebar viewerBase={`/view/${viewer}`} accounts={d.accounts.filter((a) => !a.is_competitor).map((a) => ({ handle: a.handle, name: a.name, comp: false }))} /> : <nav className="side" />
+              viewer && scope ? <Sidebar viewerBase={`/view/${viewer}`} accounts={d.accounts.filter((a) => inScope(scope, a)).map((a) => ({ handle: a.handle, name: a.name, comp: false, client: a.client_id }))} /> : <nav className="side" />
             ) : (
-              <Sidebar accounts={d.accounts.map((a) => ({ handle: a.handle, name: a.name, comp: a.is_competitor }))} />
+              <Sidebar clients={d.clients.map((c) => ({ id: c.id, name: c.name }))} accounts={d.accounts.map((a) => ({ handle: a.handle, name: a.name, comp: a.is_competitor, client: a.client_id }))} />
             )}
             <main className="main">{children}</main>
           </div>

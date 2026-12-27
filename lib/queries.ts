@@ -14,6 +14,7 @@ export type AccountRow = {
   eng30: number;
   followers: number | null;
   following: number | null;
+  client_id: number | null;
 };
 
 /** 「直近N日」か「日付の範囲(日本時間、両端を含む)」の条件 */
@@ -27,7 +28,7 @@ function inDays(days: number | { from: string; to: string }) {
 export async function listAccounts(): Promise<AccountRow[]> {
   const db = sql();
   const rows = await db<AccountRow[]>`
-    select a.id, a.handle, a.name, a.is_competitor, a.profile_image,
+    select a.id, a.handle, a.name, a.is_competitor, a.profile_image, a.client_id,
       coalesce(sum(m.impressions) filter (where p.created_at > now() - interval '7 days'), 0)::int as imp7,
       coalesce(sum(m.impressions) filter (where p.created_at > now() - interval '30 days'), 0)::int as imp30,
       coalesce(sum(m.impressions) filter (where p.created_at <= now() - interval '30 days' and p.created_at > now() - interval '60 days'), 0)::int as imp_prev30,
@@ -45,8 +46,8 @@ export async function listAccounts(): Promise<AccountRow[]> {
 
 export async function getAccount(handle: string) {
   const db = sql();
-  const [a] = await db<{ id: number; handle: string; name: string | null; is_competitor: boolean }[]>`
-    select id, handle, name, is_competitor from accounts where handle = ${handle.toLowerCase()}`;
+  const [a] = await db<{ id: number; handle: string; name: string | null; is_competitor: boolean; client_id: number | null }[]>`
+    select id, handle, name, is_competitor, client_id from accounts where handle = ${handle.toLowerCase()}`;
   return a ?? null;
 }
 
@@ -188,15 +189,16 @@ export async function addMeasure(accountId: number, day: string, text: string, p
 }
 
 /** 管理アカウント全部の投稿(横展開の比較用) */
-export async function allStorePosts(r: { from: string; to: string }) {
+export async function allStorePosts(r: { from: string; to: string }, clientId: number | null = null) {
   const db = sql();
+  const cf = clientId == null ? db`` : db`and a.client_id = ${clientId}`;
   const [accounts, posts] = await Promise.all([
-    db<{ id: number; handle: string; name: string | null }[]>`select id, handle, name from accounts where not is_competitor order by id`,
+    db<{ id: number; handle: string; name: string | null }[]>`select a.id, a.handle, a.name from accounts a where not a.is_competitor ${cf} order by a.id`,
     db<(PostRow & { account_id: number })[]>`
       select p.account_id, p.id, p.created_at, p.text, p.kind, p.reply_to, p.quote_of, p.mentions, p.media, p.has_url, p.hashtags,
         p.char_len, p.tag, coalesce(m.impressions, 0) as impressions, coalesce(m.likes, 0) as likes,
         coalesce(m.reposts, 0) as reposts, coalesce(m.replies, 0) as replies, coalesce(m.quotes, 0) as quotes
-      from posts p join accounts a on a.id = p.account_id and not a.is_competitor
+      from posts p join accounts a on a.id = p.account_id and not a.is_competitor ${cf}
       left join post_latest m on m.post_id = p.id
       where ${inDays(r)}`,
   ]);
@@ -227,8 +229,14 @@ export async function keywordHits(accountId: number, days = 7) {
     order by h.created_at desc`;
 }
 
-export async function addAccount(handle: string, competitor: boolean) {
-  await sql()`insert into accounts (handle, is_competitor) values (${handle.toLowerCase()}, ${competitor}) on conflict (handle) do nothing`;
+/** 登録。すでにあるアカウントは、指定したクライアントと種類に付け替える */
+export async function addAccount(handle: string, competitor: boolean, clientId: number | null = null) {
+  await sql()`insert into accounts (handle, is_competitor, client_id) values (${handle.toLowerCase()}, ${competitor}, ${clientId})
+    on conflict (handle) do update set client_id = coalesce(excluded.client_id, accounts.client_id), is_competitor = excluded.is_competitor`;
+}
+
+export async function updateAccount(id: number, v: { competitor: boolean; clientId: number | null }) {
+  await sql()`update accounts set is_competitor = ${v.competitor}, client_id = ${v.clientId} where id = ${id}`;
 }
 
 export async function deleteAccount(id: number) {
@@ -340,4 +348,31 @@ export async function saveBrand(company: string | null, logo?: { data: Buffer; m
 export async function getLogo() {
   const [r] = await sql()<{ logo: Buffer | null; logo_mime: string | null }[]>`select logo, logo_mime from report_settings where id = 1`;
   return r?.logo && r.logo_mime ? { data: Buffer.from(r.logo), mime: r.logo_mime } : null;
+}
+
+// ---- クライアント ----
+
+export type ClientRow = { id: number; name: string; view_token: string | null };
+
+export async function listClients() {
+  return sql()<ClientRow[]>`select id, name, view_token from clients order by id`;
+}
+
+export async function getClient(id: number) {
+  const [c] = await sql()<ClientRow[]>`select id, name, view_token from clients where id = ${id}`;
+  return c ?? null;
+}
+
+export async function addClient(name: string) {
+  const [c] = await sql()<{ id: number }[]>`insert into clients (name) values (${name}) returning id`;
+  return c.id;
+}
+
+export async function renameClient(id: number, name: string) {
+  await sql()`update clients set name = ${name} where id = ${id}`;
+}
+
+/** 削除してもアカウントや記録は消えない(未割り当てに戻るだけ) */
+export async function deleteClient(id: number) {
+  await sql()`delete from clients where id = ${id}`;
 }

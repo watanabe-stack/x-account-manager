@@ -1,7 +1,7 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { listAccounts } from '@/lib/queries';
-import { isValidViewToken } from '@/lib/viewer';
+import { inScope, resolveViewToken } from '@/lib/viewer';
 import { fmt, pct, signedPct } from '@/lib/format';
 
 export const dynamic = 'force-dynamic';
@@ -9,13 +9,15 @@ export const dynamic = 'force-dynamic';
 /** クライアント用: 管理アカウントの一覧(閲覧のみ) */
 export default async function ViewHome({ params }: { params: Promise<{ token: string }> }) {
   const { token } = await params;
-  if (!(await isValidViewToken(token))) notFound();
-  const own = (await listAccounts()).filter((a) => !a.is_competitor);
+  const scope = await resolveViewToken(token);
+  if (!scope) notFound();
+  // このクライアントの管理アカウントだけ(他社のものは名前も数も出さない)
+  const own = (await listAccounts()).filter((a) => inScope(scope, a));
   const total = own.reduce((s, a) => s + a.imp30, 0);
   return (
     <>
       <div className="title">
-        <h2>全アカウント</h2>
+        <h2>{scope.name}</h2>
         <span>合計インプ(30日) {fmt(total)}</span>
       </div>
       <section className="card">

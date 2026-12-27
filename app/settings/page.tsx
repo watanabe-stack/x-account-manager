@@ -1,83 +1,53 @@
-import { dailyUsage, getBrand, listAccounts, monthUsage } from '@/lib/queries';
-import { headers } from 'next/headers';
-import { addAccountAction, createViewLinkAction, deleteAccountAction, disableViewLinkAction, saveBrandAction } from '../actions';
-import { getViewToken } from '@/lib/viewer';
-import { appUrl } from '@/lib/setup';
-import { CopyButton } from '../components/copy-button';
+import { dailyUsage, getBrand, listAccounts, listClients, monthUsage } from '@/lib/queries';
+import Link from 'next/link';
+import { deleteAccountAction, saveBrandAction, updateAccountAction } from '../actions';
 
 export const dynamic = 'force-dynamic';
 
 export default async function Settings({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   const sp = await searchParams;
-  const [accounts, use, brand, daily, vt] = await Promise.all([listAccounts(), monthUsage(), getBrand(), dailyUsage(), getViewToken()]);
-  const viewUrl = vt ? `${appUrl((await headers()).get('host')) ?? ''}/view/${vt}` : null;
+  const [accounts, use, brand, daily, clients] = await Promise.all([listAccounts(), monthUsage(), getBrand(), dailyUsage(), listClients()]);
   return (
     <>
-      <div className="title"><h2>アカウントの登録・削除</h2></div>
-      <section className="card" id="viewer">
-        <div className="ct">クライアント用の閲覧ページ</div>
-        <div className="cs" style={{ lineHeight: 1.8 }}>
-          管理アカウントの数字だけを見られるページです。競合・ベンチマーク、登録や削除、タグ付け、施策ログ、提案(今週やること)、設定は出ません。<br />
-          パスワードは不要で、リンクを知っている人なら誰でも見られます。リンクはクライアントだけに送ってください。
-        </div>
-        {sp.view === 'new' && <div className="cs good" role="status">新しいリンクを作りました。前のリンクはもう開けません</div>}
-        {sp.view === 'off' && <div className="cs good" role="status">閲覧ページを止めました。リンクはもう開けません</div>}
-        <div className="pad" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-          {viewUrl ? (
-            <>
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-                <input className="input" readOnly value={viewUrl} style={{ flex: '1 1 360px', fontSize: 13 }} aria-label="閲覧ページのリンク" />
-                <CopyButton text={viewUrl} />
-                <a className="btn ghost" href={viewUrl} target="_blank" rel="noreferrer">開いて確かめる</a>
-              </div>
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                <form action={createViewLinkAction}><button className="btn ghost">リンクを作り直す(前のリンクは使えなくなる)</button></form>
-                <form action={disableViewLinkAction}><button className="btn ghost">閲覧ページを止める</button></form>
-              </div>
-            </>
-          ) : (
-            <form action={createViewLinkAction}><button className="btn">閲覧用のリンクを作る</button></form>
-          )}
-        </div>
+      <div className="title"><h2>全アカウント・利用料金・ロゴ</h2></div>
+      <section className="card">
+        <div className="ct">アカウントの登録</div>
+        <div className="cs">アカウントの登録と、クライアント用の閲覧リンクは、<Link href="/clients">クライアント</Link>ごとのページで行います。</div>
       </section>
       <section className="card">
-        <div className="ct">アカウントを登録</div>
-        <div className="cs">公開アカウントの@名かURLを入れてください。1行に1つずつ、まとめて貼り付けても登録できます。翌朝の収集から記録が始まります(初回は過去30日分の投稿を取得)</div>
-        {sp.added && <div className="cs good" role="status">{sp.added} 件を登録しました</div>}
-        <form action={addAccountAction} className="form pad">
-          <label style={{ flex: '1 1 220px' }}>
-            @名またはURL
-            <textarea className="input" name="handle" rows={4} placeholder={'@example\nhttps://x.com/example2'} required style={{ resize: 'vertical' }} />
-          </label>
-          <label>
-            種類
-            <select className="input" name="competitor" defaultValue="0">
-              <option value="0">管理アカウント</option>
-              <option value="1">競合・ベンチマーク</option>
-            </select>
-          </label>
-          <button className="btn">登録</button>
-        </form>
-      </section>
-      <section className="card">
-        <div className="ct">登録済み({accounts.length})</div>
-        <div className="cs">削除すると、そのアカウントの記録もすべて消えます</div>
-        <table>
-          <tbody>
-            {accounts.map((a) => (
-              <tr key={a.id}>
-                <td>{a.name ?? '-'} <span className="sub">@{a.handle}</span></td>
-                <td>{a.is_competitor ? '競合・ベンチマーク' : '管理アカウント'}</td>
-                <td className="n">
-                  <form action={deleteAccountAction}>
-                    <input type="hidden" name="id" value={a.id} />
-                    <button className="btn ghost">削除</button>
-                  </form>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <div className="ct">登録済みの全アカウント({accounts.length})</div>
+        <div className="cs">種類やクライアントを変えたら「変更」を押してください。削除すると、そのアカウントの記録もすべて消えます</div>
+        <div className="scroll">
+          <table>
+            <tbody>
+              {accounts.map((a) => (
+                <tr key={a.id}>
+                  <td>{a.name ?? '-'} <div className="sub">@{a.handle}</div></td>
+                  <td>
+                    <form action={updateAccountAction} className="form" style={{ gap: 6, alignItems: 'center', flexWrap: 'nowrap' }}>
+                      <input type="hidden" name="id" value={a.id} />
+                      <select className="input" name="competitor" defaultValue={a.is_competitor ? '1' : '0'} aria-label="種類">
+                        <option value="0">管理アカウント</option>
+                        <option value="1">競合・ベンチマーク</option>
+                      </select>
+                      <select className="input" name="client" defaultValue={a.client_id ? String(a.client_id) : ''} aria-label="クライアント">
+                        {clients.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+                        <option value="">(未割り当て)</option>
+                      </select>
+                      <button className="btn ghost">変更</button>
+                    </form>
+                  </td>
+                  <td className="n">
+                    <form action={deleteAccountAction}>
+                      <input type="hidden" name="id" value={a.id} />
+                      <button className="btn ghost">削除</button>
+                    </form>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       </section>
       <section className="card">
         <div className="ct">レポートのロゴと社名</div>

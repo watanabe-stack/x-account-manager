@@ -9,7 +9,7 @@ import { sendReport } from '@/lib/deliver';
 import { setConfig } from '@/lib/config';
 import { checkXToken, enableHourly, disableHourly, appUrl } from '@/lib/setup';
 import { headers } from 'next/headers';
-import { disableViewToken, rotateViewToken } from '@/lib/viewer';
+import { disableClientToken, rotateClientToken } from '@/lib/viewer';
 
 const cleanHandle = (s: FormDataEntryValue | null) =>
   String(s ?? '')
@@ -22,7 +22,8 @@ const cleanHandle = (s: FormDataEntryValue | null) =>
 export async function addAccountAction(form: FormData) {
   // 1行に1つ(またはスペース・カンマ区切り)で、@名やURLをまとめて登録できる
   const items = String(form.get('handle') ?? '').split(/[\s,、]+/).map(cleanHandle).filter((h) => /^[a-z0-9_]{1,15}$/.test(h));
-  for (const h of new Set(items)) await q.addAccount(h, form.get('competitor') === '1');
+  const clientId = Number(form.get('client')) || null;
+  for (const h of new Set(items)) await q.addAccount(h, form.get('competitor') === '1', clientId);
   // 登録したらすぐに表示名と番号を取りに行く(1件約1.5円)。失敗しても次の収集で取り直す
   try {
     const fresh = await sql()<{ id: number; handle: string; x_user_id: string | null }[]>`
@@ -32,12 +33,14 @@ export async function addAccountAction(form: FormData) {
     console.error(e);
   }
   revalidatePath('/', 'layout');
-  redirect(`/settings?added=${items.length}`);
+  redirect(clientId ? `/clients/${clientId}?msg=${encodeURIComponent(`${new Set(items).size} 件を登録しました`)}` : `/settings?added=${items.length}`);
 }
 
 export async function deleteAccountAction(form: FormData) {
   await q.deleteAccount(Number(form.get('id')));
   revalidatePath('/', 'layout');
+  const back = Number(form.get('back'));
+  if (back) redirect(`/clients/${back}?msg=${encodeURIComponent('削除しました')}`);
 }
 
 export async function addMeasureAction(form: FormData) {
@@ -175,12 +178,55 @@ export async function collectNowAction() {
   redirect(`/?collected=${encodeURIComponent(msg)}`);
 }
 
-export async function createViewLinkAction() {
-  await rotateViewToken();
-  redirect('/settings?view=new#viewer');
+// ---- クライアント ----
+
+const clientPage = (id: number, msg?: string) => `/clients/${id}${msg ? `?msg=${encodeURIComponent(msg)}` : ''}`;
+
+export async function addClientAction(form: FormData) {
+  const name = String(form.get('name') ?? '').trim().slice(0, 60);
+  if (!name) return;
+  const id = await q.addClient(name);
+  revalidatePath('/', 'layout');
+  redirect(clientPage(id, 'クライアントを追加しました。下の「アカウントを登録」から、このクライアントのアカウントを入れてください'));
 }
 
-export async function disableViewLinkAction() {
-  await disableViewToken();
-  redirect('/settings?view=off#viewer');
+export async function renameClientAction(form: FormData) {
+  const id = Number(form.get('id'));
+  const name = String(form.get('name') ?? '').trim().slice(0, 60);
+  if (!id || !name) return;
+  await q.renameClient(id, name);
+  revalidatePath('/', 'layout');
+  redirect(clientPage(id, '名前を変えました'));
+}
+
+export async function deleteClientAction(form: FormData) {
+  const id = Number(form.get('id'));
+  if (!id) return;
+  await q.deleteClient(id);
+  revalidatePath('/', 'layout');
+  redirect('/clients?deleted=1');
+}
+
+export async function updateAccountAction(form: FormData) {
+  const id = Number(form.get('id'));
+  const back = Number(form.get('back')) || null;
+  const clientId = Number(form.get('client')) || null;
+  if (!id) return;
+  await q.updateAccount(id, { competitor: form.get('competitor') === '1', clientId });
+  revalidatePath('/', 'layout');
+  redirect(back ? clientPage(back, '変更しました') : '/settings');
+}
+
+export async function createClientLinkAction(form: FormData) {
+  const id = Number(form.get('id'));
+  if (!id) return;
+  await rotateClientToken(id);
+  redirect(clientPage(id, '新しい閲覧リンクを作りました。前のリンクはもう開けません') + '#viewer');
+}
+
+export async function disableClientLinkAction(form: FormData) {
+  const id = Number(form.get('id'));
+  if (!id) return;
+  await disableClientToken(id);
+  redirect(clientPage(id, '閲覧ページを止めました。リンクはもう開けません') + '#viewer');
 }
